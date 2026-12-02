@@ -60,7 +60,8 @@
     "test-node": "cd node && yarn install && yarn test-data",
     "test-coverage": "node node_modules/c8/bin/c8.js node node_modules/mocha/bin/mocha.js",
     "send-codacy": "c8 report --reporter=text-lcov | codacy-coverage",
-    "update-biome": "yarn add -D --exact @biomejs/biome && npx @biomejs/biome migrate --write"
+    "update-biome": "yarn add -D --exact @biomejs/biome && npx @biomejs/biome migrate --write",
+    "deps:refresh": "yarn up -R '**' && yarn dedupe"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.3",
