@@ -2,7 +2,7 @@
  * Code based on: https://github.com/aadsm/jsmediatags/blob/386dc72f6fc96d15138c408956ca501e1b174fbd/src/__tests__/ChunkedFileData-test.js
  */
 
-import { expect } from 'chai';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ChunkedFileData, type IChunk, type IChunkRange } from '../lib/chunked-file-data.js';
 
 const NOT_FOUND = -1;
