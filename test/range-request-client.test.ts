@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assert } from 'chai';
+import { parseFromTokenizer } from 'music-metadata';
+import { assert, describe, expect, it, vi } from 'vitest';
 
 import * as rangeRequestTokenizer from '../lib/index.js';
 import { FsRangeRequestClient } from './FsRangeRequestClient.js';
@@ -14,36 +15,18 @@ type TokenizerWithLoadRange = {
   loadRange(range: RangeTuple): Promise<void>;
 };
 
-const musicMetadataMinimumNodeMajor = 20;
-const nodeMajorVersion = Number.parseInt(process.versions.node.split('.')[0], 10);
-
-/**
- * music-metadata uses syntax that Node.js 18 cannot parse, so only run its integration
- * tests on the runtimes it supports.
- */
-function itMusicMetadata(title: string, test: () => Promise<void>): void {
-  if (nodeMajorVersion >= musicMetadataMinimumNodeMajor) {
-    it(title, test);
-  } else {
-    it.skip(`${title} (requires Node.js ${musicMetadataMinimumNodeMajor} or later)`, test);
-  }
-}
-
-describe('range-request-client', function () {
-  this.timeout(10 * 1000);
-
+describe('range-request-client', () => {
   const config = {
     avoidHeadRequests: false
   };
 
-  itMusicMetadata('Parse MP3 using range requests', async () => {
-    const mm = await import('music-metadata');
+  it('Parse MP3 using range requests', async () => {
     const fixturePath = path.join(__dirname, 'fixture', '02 - Poxfil - Solid Ground.mp3');
     const rangeRequestClient = new FsRangeRequestClient(fixturePath);
 
     const tokenizer = await rangeRequestTokenizer.tokenizer(rangeRequestClient, config);
     try {
-      const { format, common } = await mm.parseFromTokenizer(tokenizer);
+      const { format, common } = await parseFromTokenizer(tokenizer);
 
       assert.equal(format.container, 'MPEG', 'metadata.format.container');
       assert.equal(format.codec, 'MPEG 1 Layer 3', 'format.codec');
@@ -57,23 +40,91 @@ describe('range-request-client', function () {
     }
   });
 
-  itMusicMetadata('Parse empty PDF file', async () => {
-    const mm = await import('music-metadata');
+  it('Parse empty PDF file', async () => {
     const fixturePath = path.join(__dirname, 'fixture', 'emptypage.pdf');
     const rangeRequestClient = new FsRangeRequestClient(fixturePath);
 
     const tokenizer = await rangeRequestTokenizer.tokenizer(rangeRequestClient, config);
     try {
-      try {
-        await mm.parseFromTokenizer(tokenizer);
-        assert.fail();
-      } catch (err) {
-        assert.isDefined((err as Error).message);
-        assert.match((err as Error).message, /Failed to determine audio format/);
-      }
+      await expect(parseFromTokenizer(tokenizer)).rejects.toThrow(/Failed to determine audio format/);
     } finally {
       await tokenizer.close();
     }
+  });
+
+  it('Falls back to a ranged GET when HEAD omits the size', async () => {
+    const contentRange = rangeRequestTokenizer.parseContentRange('bytes 0-4/8');
+    const getResponse = vi.fn(async () => ({
+      size: 8,
+      acceptPartialRequests: true,
+      contentRange,
+      arrayBuffer: async () => new Uint8Array(5)
+    }));
+    const tokenizer = await rangeRequestTokenizer.tokenizer(
+      { getHeadInfo: async () => ({ size: 0, acceptPartialRequests: true }), getResponse, abort: vi.fn() },
+      { initialChunkSize: 4, minimumChunkSize: 4 }
+    );
+    try {
+      expect(getResponse).toHaveBeenCalledWith('GET', [0, 4]);
+      expect(tokenizer.fileInfo.size).toBe(8);
+    } finally {
+      await tokenizer.close();
+    }
+  });
+
+  it('Rejects an explicit GET probe without a Content-Range', async () => {
+    const getHeadInfo = vi.fn(async () => ({ size: 8, acceptPartialRequests: true }));
+    const getResponse = async () => ({
+      size: 8,
+      acceptPartialRequests: true,
+      arrayBuffer: async () => new Uint8Array(4)
+    });
+    await expect(
+      rangeRequestTokenizer.tokenizer({ getHeadInfo, getResponse, abort: vi.fn() }, { avoidHeadRequests: true })
+    ).rejects.toThrow('Failed to resolve content range');
+    expect(getHeadInfo).not.toHaveBeenCalled();
+  });
+
+  it('Rejects a server that does not support partial requests', async () => {
+    const getResponse = vi.fn();
+    await expect(
+      rangeRequestTokenizer.tokenizer({
+        getHeadInfo: async () => ({ size: 8, acceptPartialRequests: false }),
+        getResponse,
+        abort: vi.fn()
+      })
+    ).rejects.toThrow('Server does not accept partial requests');
+    expect(getResponse).not.toHaveBeenCalled();
+  });
+
+  it('Handles explicit read lengths and bounds at EOF', async () => {
+    const fixturePath = path.join(__dirname, 'fixture', 'emptypage.pdf');
+    const tokenizer = await rangeRequestTokenizer.tokenizer(new FsRangeRequestClient(fixturePath));
+    const size = tokenizer.fileInfo.size;
+    const buffer = new Uint8Array(2);
+
+    try {
+      expect(await tokenizer.peekBuffer(buffer, { length: 0 })).toBe(0);
+      await expect(tokenizer.peekBuffer(buffer, { position: size })).rejects.toThrow(/beyond EOF/);
+      await expect(tokenizer.peekBuffer(buffer, { position: size - 1, length: 2 })).rejects.toThrow(
+        /exceeds remaining/
+      );
+      expect(await tokenizer.peekBuffer(buffer, { position: size - 1, mayBeLess: true })).toBe(1);
+      expect(await tokenizer.ignore(size + 1)).toBe(size);
+      expect(tokenizer.position).toBe(size);
+    } finally {
+      await tokenizer.close();
+    }
+  });
+
+  it('Parses Content-Range with an unknown total size and rejects invalid headers', () => {
+    expect(rangeRequestTokenizer.parseContentRange('bytes 2-4/*')).toEqual({
+      firstBytePosition: 2,
+      lastBytePosition: 4,
+      instanceLength: undefined
+    });
+    expect(() => rangeRequestTokenizer.parseContentRange('')).toThrow('Content range must be provided');
+    expect(() => rangeRequestTokenizer.parseContentRange('items 2-4/10')).toThrow(/Unknown Content-Range syntax/);
   });
 
   it('Support random-access-read', async () => {

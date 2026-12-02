@@ -55,7 +55,7 @@ jobs:
 
     strategy:
       matrix:
-        node-version: [18.x, 20.x, 22.x, 24.x]
+        node-version: [22.x, 24.x, 26.x]
 
     steps:
 
@@ -85,7 +85,7 @@ jobs:
           node-version: ${{ matrix.node-version }}
 
       - name: Test compiled JavaScript with Node.js ${{ matrix.node-version }}
-        run: node node_modules/mocha/bin/mocha.js
+        run: yarn run test
 
   coverage:
 

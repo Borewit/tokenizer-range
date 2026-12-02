@@ -56,26 +56,23 @@
     "lint:ts:fix": "biome check --write",
     "lint": "yarn run lint:ts",
     "fix": "yarn run lint:ts:fix",
-    "test": "node node_modules/mocha/bin/mocha.js",
+    "test": "vitest run",
     "test-node": "cd node && yarn install && yarn test-data",
-    "test-coverage": "node node_modules/c8/bin/c8.js node node_modules/mocha/bin/mocha.js",
-    "send-codacy": "c8 report --reporter=text-lcov | codacy-coverage",
+    "test-coverage": "vitest run --coverage",
     "update-biome": "yarn add -D --exact @biomejs/biome && npx @biomejs/biome migrate --write",
     "deps:refresh": "yarn up -R '**' && yarn dedupe"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.3",
-    "@types/chai": "^5.0.1",
     "@types/debug": "^4.1.12",
-    "@types/mocha": "^10.0.10",
-    "@types/node": "^18.19.130",
-    "c8": "^10.1.3",
-    "chai": "^6.2.2",
+    "@types/node": "^22.20.7",
+    "@vitest/coverage-v8": "5.1.2",
     "del-cli": "^7.0.0",
     "global": "^4.4.0",
-    "mocha": "^11.7.5",
     "music-metadata": "^13.0.4",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vite": "^8.0.0",
+    "vitest": "5.1.2"
   },
   "dependencies": {
     "debug": "^4.4.3",
