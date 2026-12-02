@@ -69,7 +69,7 @@ describe('range-request-client', function () {
         assert.fail();
       } catch (err) {
         assert.isDefined((err as Error).message);
-        assert.match((err as Error).message, /application\/pdf/);
+        assert.match((err as Error).message, /Failed to determine audio format/);
       }
     } finally {
       await tokenizer.close();

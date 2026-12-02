@@ -73,7 +73,7 @@
     "del-cli": "^7.0.0",
     "global": "^4.4.0",
     "mocha": "^11.7.5",
-    "music-metadata": "^12.3.3",
+    "music-metadata": "^13.0.4",
     "typescript": "^7.0.2"
   },
   "dependencies": {
