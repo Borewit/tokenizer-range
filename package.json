@@ -67,7 +67,7 @@
     "@types/debug": "^4.1.12",
     "@types/node": "^22.20.7",
     "@vitest/coverage-v8": "5.1.2",
-    "del-cli": "^7.0.0",
+    "del-cli": "^8.0.1",
     "global": "^4.4.0",
     "music-metadata": "^13.0.4",
     "typescript": "^7.0.2",
