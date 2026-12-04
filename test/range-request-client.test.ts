@@ -15,6 +15,31 @@ type TokenizerWithLoadRange = {
   loadRange(range: RangeTuple): Promise<void>;
 };
 
+function trackSettled<T>(promise: Promise<T>) {
+  const state = { promise, settled: false };
+  promise.then(
+    () => {
+      state.settled = true;
+    },
+    () => {
+      state.settled = true;
+    }
+  );
+  return state;
+}
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(res => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function flushMicrotasks() {
+  return new Promise<void>(resolve => setTimeout(resolve, 0));
+}
+
 describe('range-request-client', () => {
   const config = {
     avoidHeadRequests: false
@@ -52,37 +77,124 @@ describe('range-request-client', () => {
     }
   });
 
-  it('Falls back to a ranged GET when HEAD omits the size', async () => {
+  it('Consumes the ranged GET body when HEAD omits the size', async () => {
     const contentRange = rangeRequestTokenizer.parseContentRange('bytes 0-4/8');
+    const body = new Response(new Uint8Array(5));
+    const arrayBuffer = vi.fn(async () => new Uint8Array(await body.arrayBuffer()));
     const getResponse = vi.fn(async () => ({
       size: 8,
       acceptPartialRequests: true,
       contentRange,
-      arrayBuffer: async () => new Uint8Array(5)
+      arrayBuffer
     }));
+    const abort = vi.fn();
     const tokenizer = await rangeRequestTokenizer.tokenizer(
-      { getHeadInfo: async () => ({ size: 0, acceptPartialRequests: true }), getResponse, abort: vi.fn() },
+      { getHeadInfo: async () => ({ size: 0, acceptPartialRequests: true }), getResponse, abort },
       { initialChunkSize: 4, minimumChunkSize: 4 }
     );
     try {
       expect(getResponse).toHaveBeenCalledWith('GET', [0, 4]);
+      expect(arrayBuffer).toHaveBeenCalledTimes(1);
+      expect(body.bodyUsed).toBe(true);
       expect(tokenizer.fileInfo.size).toBe(8);
+      expect(tokenizer.fileInfo).not.toHaveProperty('arrayBuffer');
+      expect(abort).not.toHaveBeenCalled();
     } finally {
       await tokenizer.close();
     }
   });
 
-  it('Rejects an explicit GET probe without a Content-Range', async () => {
+  it('Preserves file info exposed through prototype getters on the GET probe response', async () => {
+    const contentRange = rangeRequestTokenizer.parseContentRange('bytes 0-4/8');
+    class GetterResponse {
+      public readonly arrayBuffer = vi.fn(async () => new Uint8Array(5));
+      get size() {
+        return 8;
+      }
+      get mimeType() {
+        return 'audio/mpeg';
+      }
+      get url() {
+        return 'https://example.com/file.mp3';
+      }
+      get acceptPartialRequests() {
+        return true;
+      }
+      get contentRange() {
+        return contentRange;
+      }
+    }
+    const tokenizer = await rangeRequestTokenizer.tokenizer(
+      { getResponse: async () => new GetterResponse(), abort: vi.fn() },
+      { avoidHeadRequests: true, initialChunkSize: 4, minimumChunkSize: 4 }
+    );
+    try {
+      expect(tokenizer.fileInfo.size).toBe(8);
+      expect(tokenizer.fileInfo.mimeType).toBe('audio/mpeg');
+      expect(tokenizer.fileInfo.url).toBe('https://example.com/file.mp3');
+      expect(tokenizer.fileInfo).not.toHaveProperty('arrayBuffer');
+      expect(tokenizer.fileInfo).not.toHaveProperty('discardBody');
+    } finally {
+      await tokenizer.close();
+    }
+  });
+
+  it('Discards an explicit GET probe without a Content-Range before rejecting', async () => {
     const getHeadInfo = vi.fn(async () => ({ size: 8, acceptPartialRequests: true }));
+    const arrayBuffer = vi.fn();
+    const discard = deferred();
+    const discardBody = vi.fn(() => discard.promise);
+    const abort = vi.fn();
     const getResponse = async () => ({
       size: 8,
       acceptPartialRequests: true,
-      arrayBuffer: async () => new Uint8Array(4)
+      arrayBuffer,
+      discardBody
     });
-    await expect(
-      rangeRequestTokenizer.tokenizer({ getHeadInfo, getResponse, abort: vi.fn() }, { avoidHeadRequests: true })
-    ).rejects.toThrow('Failed to resolve content range');
+    const init = trackSettled(
+      rangeRequestTokenizer.tokenizer({ getHeadInfo, getResponse, abort }, { avoidHeadRequests: true })
+    );
+    await vi.waitFor(() => expect(discardBody).toHaveBeenCalledTimes(1));
+    await flushMicrotasks();
+    expect(init.settled).toBe(false);
+
+    discard.resolve();
+    await expect(init.promise).rejects.toThrow('Failed to resolve content range');
     expect(getHeadInfo).not.toHaveBeenCalled();
+    expect(arrayBuffer).not.toHaveBeenCalled();
+    expect(abort).not.toHaveBeenCalled();
+  });
+
+  it('Waits for an explicit GET probe to be discarded before resolving', async () => {
+    const contentRange = rangeRequestTokenizer.parseContentRange('bytes 0-4/8');
+    const arrayBuffer = vi.fn();
+    const discard = deferred();
+    const discardBody = vi.fn(() => discard.promise);
+    const getResponse = async () => ({ size: 8, acceptPartialRequests: true, contentRange, arrayBuffer, discardBody });
+    const init = trackSettled(
+      rangeRequestTokenizer.tokenizer({ getResponse, abort: vi.fn() }, { avoidHeadRequests: true })
+    );
+    await vi.waitFor(() => expect(discardBody).toHaveBeenCalledTimes(1));
+    await flushMicrotasks();
+    expect(init.settled).toBe(false);
+
+    discard.resolve();
+    const tokenizer = await init.promise;
+    try {
+      expect(tokenizer.fileInfo.size).toBe(8);
+      expect(arrayBuffer).not.toHaveBeenCalled();
+    } finally {
+      await tokenizer.close();
+    }
+  });
+
+  it('Consumes a rejected probe body when the adapter only supports reading it', async () => {
+    const arrayBuffer = vi.fn(async () => new Uint8Array(4));
+    const getResponse = async () => ({ size: 8, acceptPartialRequests: true, arrayBuffer });
+    await expect(rangeRequestTokenizer.tokenizer({ getResponse, abort: vi.fn() })).rejects.toThrow(
+      'Failed to resolve content range'
+    );
+    expect(arrayBuffer).toHaveBeenCalledTimes(1);
   });
 
   it('Rejects a server that does not support partial requests', async () => {

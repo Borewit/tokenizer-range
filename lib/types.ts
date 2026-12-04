@@ -36,7 +36,11 @@ export interface IHeadRequestInfo extends IRandomAccessFileInfo {
 export interface IRangeRequestResponse extends IHeadRequestInfo {
   contentRange?: IContentRangeType;
 
+  /** Read the response body and release its resources. */
   arrayBuffer: () => Promise<Uint8Array>;
+
+  /** Optionally release an unread body without buffering it or aborting the client. */
+  discardBody?: () => Promise<void>;
 }
 
 /**

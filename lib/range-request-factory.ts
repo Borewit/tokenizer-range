@@ -67,9 +67,27 @@ export class RangeRequestFactory {
       `_fetchSizeWithGetRequest response: contentRange=[${response.contentRange?.firstBytePosition}-${response.contentRange?.lastBytePosition}/${response.contentRange?.instanceLength}]`
     );
 
+    // Settle the probe body before returning or rejecting on its metadata.
+    // The client may be shared, so release only this response.
+    if (response.discardBody) {
+      await response.discardBody();
+    } else {
+      await response.arrayBuffer();
+    }
+
     if (!response.contentRange) {
       throw new Error('Failed to resolve content range (file size)');
     }
-    return response;
+    // Read fields through property access, so getters defined on a response prototype are preserved
+    const { arrayBuffer, discardBody, ...ownFields } = response;
+    return {
+      ...ownFields,
+      size: response.size,
+      mimeType: response.mimeType,
+      path: response.path,
+      url: response.url,
+      acceptPartialRequests: response.acceptPartialRequests,
+      contentRange: response.contentRange
+    } as IHeadRequestInfo;
   }
 }
