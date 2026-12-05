@@ -63,6 +63,7 @@ yarn add @tokenizer/range
 ```
 
 The configuration also accepts the strtok3 tokenizer options `maxBufferSize` and `onClose`.
+Fetched ranges are kept in memory for the lifetime of the tokenizer; `maxBufferSize` does not limit this cache.
 
 ### Cancellation and timeouts
 
