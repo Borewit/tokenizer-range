@@ -10,6 +10,9 @@ import type { IContentRangeType, IHeadRequestInfo, IRangeRequestClient } from '.
 
 const debug = initDebug('range-request-reader');
 
+/** Read options with defaults applied and validated by `normalizeOptions` */
+type INormalizedOptions = IReadChunkOptions & { position: number; length: number };
+
 interface IRangeRequestTokenizerOptions {
   fileInfo: IHeadRequestInfo;
   minimumChunkSize: number;
@@ -44,6 +47,7 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
   }
 
   setPosition(position: number): void {
+    this.validateLength(position, 'position');
     this.position = position;
   }
 
@@ -54,12 +58,10 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
    * @returns Promise with number of bytes read
    */
   public async readBuffer(uint8array: Uint8Array, options?: IReadChunkOptions): Promise<number> {
-    if (options?.position) {
-      this.position = options.position;
-    }
-
-    const length = await this.peekBuffer(uint8array, options);
-    this.position += length;
+    const normalized = this.normalizeOptions(uint8array, options);
+    const length = await this.peekNormalized(uint8array, normalized);
+    // Move the cursor only after a successful read
+    this.position = normalized.position + length;
     return length;
   }
 
@@ -70,18 +72,21 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
    * @returns Promise with number of bytes read
    */
   public async peekBuffer(uint8array: Uint8Array, options?: IReadChunkOptions): Promise<number> {
+    return this.peekNormalized(uint8array, this.normalizeOptions(uint8array, options));
+  }
+
+  /**
+   * Peek with validated options
+   * @param uint8array - Target `Uint8Array` to fill with data peek from the tokenizer-stream
+   * @param options - Options validated by `normalizeOptions`
+   * @returns Promise with number of bytes read
+   */
+  private async peekNormalized(uint8array: Uint8Array, options: INormalizedOptions): Promise<number> {
     const offset = 0;
+    const { position, length: requested, mayBeLess } = options;
+    const size = this.fileInfo.size;
 
-    if (!this.fileInfo) {
-      throw new Error('File-info missing');
-    }
-    const size = this.fileInfo.size as number;
-
-    const position = options?.position !== undefined ? options.position : this.position;
-
-    // requested length
-    const requested = options?.length !== undefined ? (options.length as number) : uint8array.length - offset;
-    if (requested <= 0) {
+    if (requested === 0) {
       return 0;
     }
 
@@ -89,14 +94,14 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
 
     // Past EOF
     if (available <= 0) {
-      if (options?.mayBeLess) {
+      if (mayBeLess) {
         return 0;
       }
       throw new RangeError(`peekBuffer position ${position} is beyond EOF ${size}`);
     }
 
-    const length = options?.mayBeLess ? Math.min(requested, available) : requested;
-    if (!options?.mayBeLess && length > available) {
+    const length = mayBeLess ? Math.min(requested, available) : requested;
+    if (!mayBeLess && length > available) {
       throw new RangeError(`peekBuffer length ${length} exceeds remaining ${available} at position ${position}`);
     }
 
@@ -105,21 +110,6 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
     await this.loadRange([position, lastPos]);
     // loadRange guarantees the requested bytes are cached
     return this._fileData.readToBuffer(uint8array, offset, position, length);
-  }
-
-  /**
-   * Ignore number of bytes, advances the pointer in under tokenizer-stream.
-   * @param length - Number of bytes to skip (ignore)
-   * @return actual number of bytes ignored
-   */
-  public async ignore(length: number): Promise<number> {
-    const bytesLeft = (this.fileInfo.size as number) - this.position;
-    if (length <= bytesLeft) {
-      this.position += length;
-      return length;
-    }
-    this.position += bytesLeft;
-    return bytesLeft;
   }
 
   public async abort(): Promise<void> {
