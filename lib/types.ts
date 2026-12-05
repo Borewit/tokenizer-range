@@ -1,6 +1,6 @@
-import type { IRandomAccessFileInfo } from 'strtok3';
+import type { IRandomAccessFileInfo, ITokenizerOptions } from 'strtok3';
 
-export interface IRangeRequestConfig {
+export interface IRangeRequestConfig extends Pick<ITokenizerOptions, 'maxBufferSize' | 'onClose'> {
   /**
    * Calls the range client's `abort()` when fired; use `AbortSignal.timeout(ms)` for a timeout.
    */

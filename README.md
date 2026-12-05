@@ -48,6 +48,8 @@ yarn add @tokenizer/range
 })();
 ```
 
+The configuration also accepts the strtok3 tokenizer options `maxBufferSize` and `onClose`.
+
 ### Cancellation and timeouts
 
 Pass an `AbortSignal` as `abortSignal` to cancel the tokenizer.
