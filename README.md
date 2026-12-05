@@ -48,6 +48,19 @@ yarn add @tokenizer/range
 })();
 ```
 
+### Cancellation and timeouts
+
+Pass an `AbortSignal` as `abortSignal` to cancel the tokenizer.
+When the signal fires, the range client's `abort()` is called; what that cancels depends on the client.
+
+```js
+const tokenizer = await rangeRequestTokenizer.tokenizer(rangeRequestClient, {
+  abortSignal: AbortSignal.timeout(10_000)
+});
+```
+
+`timeoutInSec` is deprecated and has no effect; use `abortSignal` instead.
+
 ## Range-request-client
 
 The `IRangeRequestClient` defines the interface to map, presumably an HTTP client, to the range request mechanism.
