@@ -303,6 +303,76 @@ describe('range-request-client', () => {
     });
   });
 
+  describe('cursor validation', () => {
+    const fixturePath = path.join(__dirname, 'fixture', '02 - Poxfil - Solid Ground.mp3');
+
+    function createClient() {
+      const client = new FsRangeRequestClient(fixturePath);
+      const getResponse = vi.spyOn(client, 'getResponse');
+      return { client, getResponse };
+    }
+
+    it('Reads from an explicit position zero and advances the cursor from there', async () => {
+      const tokenizer = await rangeRequestTokenizer.tokenizer(createClient().client);
+      try {
+        tokenizer.setPosition(10);
+        const bytes = new Uint8Array(3);
+        expect(await tokenizer.readBuffer(bytes, { position: 0 })).toBe(3);
+        expect(new TextDecoder().decode(bytes)).toBe('ID3');
+        expect(tokenizer.position).toBe(3);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Rejects invalid cursor input before moving the cursor or requesting data', async () => {
+      const { client, getResponse } = createClient();
+      const tokenizer = await rangeRequestTokenizer.tokenizer(client);
+      try {
+        tokenizer.setPosition(10);
+        for (const value of [-1, Number.NaN, Number.POSITIVE_INFINITY, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+          expect(() => tokenizer.setPosition(value)).toThrow(RangeError);
+          await expect(tokenizer.ignore(value)).rejects.toThrow(RangeError);
+          await expect(tokenizer.peekBuffer(new Uint8Array(3), { position: value })).rejects.toThrow(RangeError);
+          await expect(tokenizer.readBuffer(new Uint8Array(3), { position: value })).rejects.toThrow(RangeError);
+          await expect(tokenizer.readBuffer(new Uint8Array(3), { length: value })).rejects.toThrow(RangeError);
+        }
+        await expect(tokenizer.readBuffer(new Uint8Array(3), { position: 0, length: 4 })).rejects.toThrow(RangeError);
+        expect(tokenizer.position).toBe(10);
+        expect(getResponse).not.toHaveBeenCalled();
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Leaves the cursor unchanged when a read fails', async () => {
+      const getResponse = vi.fn().mockRejectedValue(new Error('network failure'));
+      const tokenizer = await rangeRequestTokenizer.tokenizer({
+        getHeadInfo: async () => ({ size: 16, acceptPartialRequests: true }),
+        getResponse,
+        abort: vi.fn()
+      });
+      try {
+        await expect(tokenizer.readBuffer(new Uint8Array(4), { position: 8 })).rejects.toThrow('network failure');
+        expect(tokenizer.position).toBe(0);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Does not move the cursor backwards when ignoring beyond EOF', async () => {
+      const tokenizer = await rangeRequestTokenizer.tokenizer(createClient().client);
+      try {
+        const beyondEof = tokenizer.fileInfo.size + 10;
+        tokenizer.setPosition(beyondEof);
+        expect(await tokenizer.ignore(1)).toBe(0);
+        expect(tokenizer.position).toBe(beyondEof);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+  });
+
   it('Rejects a server that does not support partial requests', async () => {
     const getResponse = vi.fn();
     await expect(
