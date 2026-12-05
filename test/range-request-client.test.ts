@@ -301,6 +301,21 @@ describe('range-request-client', () => {
         await tokenizer.close();
       }
     });
+
+    it('Reads correct bytes after a range starting one byte past cached data', async () => {
+      const tokenizer = await tokenizerFor(async (_method, range) => {
+        const [start, end] = range as RangeTuple;
+        return response(fileData.slice(start, end + 1), `bytes ${start}-${end}/16`);
+      });
+      try {
+        const buffer = new Uint8Array(4);
+        await tokenizer.peekBuffer(buffer, { position: 0 });
+        expect(await tokenizer.peekBuffer(buffer, { position: 5 })).toBe(4);
+        expect(buffer).toEqual(fileData.slice(5, 9));
+      } finally {
+        await tokenizer.close();
+      }
+    });
   });
 
   describe('cursor validation', () => {
