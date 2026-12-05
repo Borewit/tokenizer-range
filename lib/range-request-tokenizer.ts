@@ -82,6 +82,8 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
    */
   private async peekNormalized(uint8array: Uint8Array, options: INormalizedOptions): Promise<number> {
     const offset = 0;
+    // After abort, reject with the abort reason, also for cached ranges
+    this.options.abortSignal?.throwIfAborted();
     const { position, length: requested, mayBeLess } = options;
     const size = this.fileInfo.size;
 
@@ -106,7 +108,13 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
 
     const lastPos = position + length - 1;
 
-    await this.loadRange([position, lastPos]);
+    try {
+      await this.loadRange([position, lastPos]);
+    } catch (error) {
+      // A client aborted by the signal may reject with its own error: report the abort reason instead
+      this.options.abortSignal?.throwIfAborted();
+      throw error;
+    }
     // loadRange guarantees the requested bytes are cached
     return this._fileData.readToBuffer(uint8array, offset, position, length);
   }

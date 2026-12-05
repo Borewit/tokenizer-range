@@ -68,6 +68,7 @@ The configuration also accepts the strtok3 tokenizer options `maxBufferSize` and
 
 Pass an `AbortSignal` as `abortSignal` to cancel the tokenizer.
 When the signal fires, the range client's `abort()` is called; what that cancels depends on the client.
+Reads started or failing after that reject with the abort reason.
 
 ```js
 const tokenizer = await rangeRequestTokenizer.tokenizer(rangeRequestClient, {
