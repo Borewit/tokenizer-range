@@ -22,6 +22,20 @@ Run `corepack enable yarn`, `yarn install --immutable`, then `yarn build` before
 Vitest runs the compiled JavaScript on Node.js 22.12+, 24, and 26 in CI.
 Coverage is collected in a separate Node.js 24 job and uploaded to Codecov.
 
+<div align="center">
+  <h2>Sponsors</h2>
+  <br />
+  <a href="https://coderabbit.link/borewit">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="image/coderabbit-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="image/coderabbit-light.svg" />
+      <img src="image/coderabbit-light.svg" alt="CodeRabbit" width="360" />
+    </picture>
+  </a>
+  <br />
+  <p>Code reviews powered by CodeRabbit</p>
+</div>
+
 ## Installation
 
 Install using [npm](https://www.npmjs.com/get-npm):
