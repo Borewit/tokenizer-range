@@ -608,6 +608,51 @@ describe('range-request-client', () => {
       expect(abort).toHaveBeenCalledTimes(1);
       expect(abortListeners(controller.signal)).toBe(0);
     });
+
+    it('Rejects reads after abort with the abort reason, including cached ranges', async () => {
+      const { client, getResponse } = createClient();
+      const controller = new AbortController();
+      const reason = new Error('cancelled');
+      const tokenizer = await rangeRequestTokenizer.tokenizer(client, { abortSignal: controller.signal });
+      try {
+        await tokenizer.peekBuffer(new Uint8Array(4), { position: 0 });
+        const requests = getResponse.mock.calls.length;
+        controller.abort(reason);
+
+        await expect(tokenizer.peekBuffer(new Uint8Array(4), { position: 0 })).rejects.toBe(reason);
+        await expect(tokenizer.readBuffer(new Uint8Array(4), { position: 0 })).rejects.toBe(reason);
+        expect(getResponse).toHaveBeenCalledTimes(requests);
+        expect(tokenizer.position).toBe(0);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Rejects a pending read with the abort reason instead of the client error', async () => {
+      const controller = new AbortController();
+      const reason = new Error('cancelled during read');
+      let rejectPending: ((error: Error) => void) | undefined;
+      const tokenizer = await rangeRequestTokenizer.tokenizer(
+        {
+          getHeadInfo: async () => ({ size: 16, acceptPartialRequests: true }),
+          getResponse: () =>
+            new Promise<IRangeRequestResponse>((_resolve, reject) => {
+              rejectPending = reject;
+            }),
+          abort: () => rejectPending?.(new Error('client aborted'))
+        },
+        { abortSignal: controller.signal, minimumChunkSize: 4 }
+      );
+      try {
+        const read = tokenizer.readBuffer(new Uint8Array(4), { position: 4 });
+        await vi.waitFor(() => expect(rejectPending).toBeDefined());
+        controller.abort(reason);
+        await expect(read).rejects.toBe(reason);
+        expect(tokenizer.position).toBe(0);
+      } finally {
+        await tokenizer.close();
+      }
+    });
   });
 
   describe('cursor validation', () => {
