@@ -4,6 +4,7 @@ import { parseFromTokenizer } from 'music-metadata';
 import { assert, describe, expect, it, vi } from 'vitest';
 
 import * as rangeRequestTokenizer from '../lib/index.js';
+import type { IRangeRequestClient, IRangeRequestResponse } from '../lib/types.js';
 import { FsRangeRequestClient } from './FsRangeRequestClient.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -195,6 +196,111 @@ describe('range-request-client', () => {
       'Failed to resolve content range'
     );
     expect(arrayBuffer).toHaveBeenCalledTimes(1);
+  });
+
+  describe('range response integrity', () => {
+    const fileData = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
+
+    function tokenizerFor(getResponse: IRangeRequestClient['getResponse']) {
+      return rangeRequestTokenizer.tokenizer(
+        {
+          getHeadInfo: async () => ({ size: fileData.length, acceptPartialRequests: true }),
+          getResponse,
+          abort: vi.fn()
+        },
+        { minimumChunkSize: 4 }
+      );
+    }
+
+    function response(data: Uint8Array, contentRange?: string): IRangeRequestResponse {
+      return {
+        size: fileData.length,
+        acceptPartialRequests: true,
+        contentRange: contentRange ? rangeRequestTokenizer.parseContentRange(contentRange) : undefined,
+        arrayBuffer: async () => data
+      };
+    }
+
+    it('Rejects a truncated response instead of returning unfilled bytes', async () => {
+      const tokenizer = await tokenizerFor(async (_method, range) => {
+        const [start] = range as RangeTuple;
+        return response(fileData.slice(start, start + 2));
+      });
+      try {
+        const buffer = new Uint8Array(4);
+        await expect(tokenizer.readBuffer(buffer, { position: 4 })).rejects.toThrow(/did not provide bytes 4-7/);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Rejects a response whose body length differs from its Content-Range', async () => {
+      const tokenizer = await tokenizerFor(async () => response(fileData.slice(4, 6), 'bytes 4-7/16'));
+      try {
+        await expect(tokenizer.peekBuffer(new Uint8Array(4), { position: 4 })).rejects.toThrow(
+          /body length 2 does not match Content-Range 4-7/
+        );
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Caches a response at its Content-Range offset', async () => {
+      // The server returns a larger range, starting before the requested offset
+      const getResponse = vi.fn(async () => response(fileData.slice(0, 8), 'bytes 0-7/16'));
+      const tokenizer = await tokenizerFor(getResponse);
+      try {
+        const buffer = new Uint8Array(4);
+        expect(await tokenizer.peekBuffer(buffer, { position: 4 })).toBe(4);
+        expect(buffer).toEqual(fileData.slice(4, 8));
+        expect(await tokenizer.peekBuffer(buffer, { position: 0 })).toBe(4);
+        expect(buffer).toEqual(fileData.slice(0, 4));
+        expect(getResponse).toHaveBeenCalledTimes(1);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Caches a response at its Content-Range offset when the last byte position is omitted', async () => {
+      const tokenizer = await tokenizerFor(async () => ({
+        ...response(fileData.slice(2, 8)),
+        contentRange: { firstBytePosition: 2 }
+      }));
+      try {
+        const buffer = new Uint8Array(4);
+        expect(await tokenizer.peekBuffer(buffer, { position: 4 })).toBe(4);
+        expect(buffer).toEqual(fileData.slice(4, 8));
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Rejects a partial response even when cached bytes fill the gap', async () => {
+      const getResponse = vi
+        .fn<IRangeRequestClient['getResponse']>()
+        .mockResolvedValueOnce(response(fileData.slice(0, 6), 'bytes 0-5/16'))
+        .mockResolvedValueOnce(response(fileData.slice(6, 10), 'bytes 6-9/16'));
+      const tokenizer = await tokenizerFor(getResponse);
+      try {
+        const buffer = new Uint8Array(4);
+        expect(await tokenizer.peekBuffer(buffer, { position: 0 })).toBe(4);
+        await expect(tokenizer.peekBuffer(buffer, { position: 4 })).rejects.toThrow(/did not provide bytes 4-7/);
+        expect(getResponse).toHaveBeenCalledTimes(2);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Rejects a response that does not cover the requested offset', async () => {
+      const tokenizer = await tokenizerFor(async () => response(fileData.slice(0, 4), 'bytes 0-3/16'));
+      try {
+        await expect(tokenizer.peekBuffer(new Uint8Array(4), { position: 8 })).rejects.toThrow(
+          /did not provide bytes 8-11/
+        );
+      } finally {
+        await tokenizer.close();
+      }
+    });
   });
 
   it('Rejects a server that does not support partial requests', async () => {

@@ -103,9 +103,8 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
     const lastPos = position + length - 1;
 
     await this.loadRange([position, lastPos]);
-    this._fileData.readToBuffer(uint8array, offset, position, length);
-
-    return length;
+    // loadRange guarantees the requested bytes are cached
+    return this._fileData.readToBuffer(uint8array, offset, position, length);
   }
 
   /**
@@ -144,6 +143,8 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
       return;
     }
 
+    const [requestedStart, requestedEnd] = range;
+
     // Always download in multiples of CHUNK_SIZE. If we're going to make a
     // request might as well get a chunk that makes sense. The big cost is
     // establishing the connection so getting 10bytes or 1K doesn't really
@@ -155,12 +156,39 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
 
     debug(`blocked range: ${range[0]}..${range[1]}`);
 
-    return this.rangeRequestClient.getResponse('GET', range).then(response => {
-      return response.arrayBuffer().then(data => {
-        this._fileData.addData(range[0], data);
-      });
-    });
+    const response = await this.rangeRequestClient.getResponse('GET', range);
+    const data = await response.arrayBuffer();
+    const responseStart = resolveResponseOffset(response.contentRange, range[0], data);
+    // Validate before caching, so an incomplete response neither relies on nor pollutes cached bytes
+    if (responseStart > requestedStart || responseStart + data.byteLength - 1 < requestedEnd) {
+      throw new Error(`Range response did not provide bytes ${requestedStart}-${requestedEnd}`);
+    }
+    this._fileData.addData(responseStart, data);
   }
+}
+
+/**
+ * Resolve the file offset of a range response body.
+ * @param contentRange - Parsed Content-Range of the response, if provided
+ * @param requestedStart - First byte position requested
+ * @param data - Response body
+ * @returns File offset of the first byte of `data`
+ */
+function resolveResponseOffset(
+  contentRange: IContentRangeType | undefined,
+  requestedStart: number,
+  data: Uint8Array
+): number {
+  const first = contentRange?.firstBytePosition;
+  if (first === undefined) {
+    // Without a Content-Range, assume the body starts at the requested offset
+    return requestedStart;
+  }
+  const last = contentRange?.lastBytePosition;
+  if (last !== undefined && last - first + 1 !== data.byteLength) {
+    throw new Error(`Range response body length ${data.byteLength} does not match Content-Range ${first}-${last}`);
+  }
+  return first;
 }
 
 export function roundRange(range: [number, number], minimumChunkSize: number): [number, number] {
