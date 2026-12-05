@@ -1,6 +1,6 @@
 import initDebug from 'debug';
 import { RangeRequestTokenizer, roundRange } from './range-request-tokenizer.js';
-import type { IHeadRequestInfo, IRangeRequestClient, IRangeRequestConfig } from './types.js';
+import type { IContentRangeType, IHeadRequestInfo, IRangeRequestClient, IRangeRequestConfig } from './types.js';
 
 const debug = initDebug('range-request-reader');
 
@@ -79,20 +79,29 @@ export class RangeRequestFactory {
 
   private async fetchFileInfoWithHeadRequest(signal?: AbortSignal): Promise<IHeadRequestInfo> {
     debug('_fetchSizeWithHeadRequest()');
+    let headInfo: IHeadRequestInfo | undefined;
     if (this.rangeRequestClient.getHeadInfo) {
-      const info = await this.rangeRequestClient.getHeadInfo();
-      if (info.size) {
+      headInfo = await this.rangeRequestClient.getHeadInfo();
+      if (headInfo.size) {
         debug(
-          `MIME-type=${info.mimeType}, content-length=${info.size}, accept-partial-requests=${info.acceptPartialRequests}`
+          `MIME-type=${headInfo.mimeType}, content-length=${headInfo.size}, accept-partial-requests=${headInfo.acceptPartialRequests}`
         );
-        return info;
+        return headInfo;
       }
     }
     // Content-Length not provided by the server, fallback to
     // GET requests.
     debug('Content-Length not provided by the server, fallback to GET requests');
     signal?.throwIfAborted();
-    return this.fetchFileInfoWithGetRequest();
+    const probeInfo = await this.fetchFileInfoWithGetRequest();
+    if (!headInfo) {
+      return probeInfo;
+    }
+    // Keep HEAD metadata the probe does not provide; defined probe values win
+    const definedProbeInfo = Object.fromEntries(Object.entries(probeInfo).filter(([, value]) => value !== undefined));
+    // A HEAD size of 0 triggered the fallback, so only the probe can set the size
+    const { size, ...headFields } = toFileInfo(headInfo);
+    return { ...headFields, ...definedProbeInfo } as IHeadRequestInfo;
   }
 
   private async fetchFileInfoWithGetRequest(): Promise<IHeadRequestInfo> {
@@ -114,18 +123,26 @@ export class RangeRequestFactory {
     if (!response.contentRange) {
       throw new Error('Failed to resolve content range (file size)');
     }
-    // Read fields through property access, so getters defined on a response prototype are preserved
-    const { arrayBuffer, discardBody, ...ownFields } = response;
-    return {
-      ...ownFields,
-      size: response.size,
-      mimeType: response.mimeType,
-      path: response.path,
-      url: response.url,
-      acceptPartialRequests: response.acceptPartialRequests,
-      contentRange: response.contentRange
-    } as IHeadRequestInfo;
+    const { arrayBuffer, discardBody, ...fileInfo } = toFileInfo(response);
+    return fileInfo as IHeadRequestInfo;
   }
+}
+
+/**
+ * Copy file info into a plain object
+ * @param info - Head request info or response, possibly exposing fields through prototype getters
+ * @return Own fields, plus the file info fields read through property access
+ */
+function toFileInfo<T extends IHeadRequestInfo & { contentRange?: IContentRangeType }>(info: T): T {
+  return {
+    ...info,
+    size: info.size,
+    mimeType: info.mimeType,
+    path: info.path,
+    url: info.url,
+    acceptPartialRequests: info.acceptPartialRequests,
+    contentRange: info.contentRange
+  };
 }
 
 /**
