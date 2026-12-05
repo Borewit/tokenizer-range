@@ -35,15 +35,13 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
     private rangeRequestClient: IRangeRequestClient,
     private options: IRangeRequestTokenizerOptions
   ) {
-    super({ fileInfo: options.fileInfo });
-    this.fileInfo = options.fileInfo;
     if (Number.isNaN(options.minimumChunkSize)) {
       throw new Error('minimumChunkSize must be a number');
     }
+    // The base class forwards the abort signal to abort() and detaches it on abort or close
+    super({ fileInfo: options.fileInfo, abortSignal: options.abortSignal });
+    this.fileInfo = options.fileInfo;
     this._fileData = new ChunkedFileData();
-    this.options.abortSignal?.addEventListener('abort', () => {
-      this.abort();
-    });
   }
 
   setPosition(position: number): void {
@@ -113,6 +111,7 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
   }
 
   public async abort(): Promise<void> {
+    await super.abort();
     this.rangeRequestClient.abort();
   }
 

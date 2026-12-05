@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseFromTokenizer } from 'music-metadata';
@@ -315,6 +316,116 @@ describe('range-request-client', () => {
       } finally {
         await tokenizer.close();
       }
+    });
+  });
+
+  describe('cancellation', () => {
+    function createClient() {
+      const client = new FsRangeRequestClient(path.join(__dirname, 'fixture', '02 - Poxfil - Solid Ground.mp3'));
+      return {
+        client,
+        getHeadInfo: vi.spyOn(client, 'getHeadInfo'),
+        getResponse: vi.spyOn(client, 'getResponse'),
+        abort: vi.spyOn(client, 'abort')
+      };
+    }
+
+    const abortListeners = (signal: AbortSignal) => getEventListeners(signal, 'abort').length;
+
+    it('Rejects a pre-aborted signal without requesting metadata', async () => {
+      const { client, getHeadInfo, getResponse } = createClient();
+      const controller = new AbortController();
+      const reason = new Error('cancelled');
+      controller.abort(reason);
+
+      await expect(rangeRequestTokenizer.tokenizer(client, { abortSignal: controller.signal })).rejects.toBe(reason);
+      expect(getHeadInfo).not.toHaveBeenCalled();
+      expect(getResponse).not.toHaveBeenCalled();
+      expect(abortListeners(controller.signal)).toBe(0);
+    });
+
+    it('Aborts the client when cancelled during initialization', async () => {
+      const { client, getHeadInfo, abort } = createClient();
+      const controller = new AbortController();
+      const reason = new Error('cancelled during metadata');
+      getHeadInfo.mockImplementationOnce(async () => {
+        controller.abort(reason);
+        return { size: 100, acceptPartialRequests: true };
+      });
+
+      await expect(rangeRequestTokenizer.tokenizer(client, { abortSignal: controller.signal })).rejects.toBe(reason);
+      expect(abort).toHaveBeenCalledTimes(1);
+      expect(abortListeners(controller.signal)).toBe(0);
+    });
+
+    it('Rejects with the abort reason when the aborted client rejects metadata', async () => {
+      const { client, getHeadInfo } = createClient();
+      const controller = new AbortController();
+      const reason = new Error('cancelled during metadata');
+      getHeadInfo.mockImplementationOnce(async () => {
+        controller.abort(reason);
+        throw new Error('client aborted');
+      });
+
+      await expect(rangeRequestTokenizer.tokenizer(client, { abortSignal: controller.signal })).rejects.toBe(reason);
+    });
+
+    it('Rejects a metadata failure unchanged when not cancelled', async () => {
+      const { client, getHeadInfo } = createClient();
+      const failure = new Error('metadata failed');
+      getHeadInfo.mockRejectedValueOnce(failure);
+
+      await expect(rangeRequestTokenizer.tokenizer(client, { abortSignal: new AbortController().signal })).rejects.toBe(
+        failure
+      );
+    });
+
+    it('Skips the fallback GET request when cancelled during the HEAD request', async () => {
+      const { client, getHeadInfo, getResponse } = createClient();
+      const controller = new AbortController();
+      const reason = new Error('cancelled during HEAD');
+      getHeadInfo.mockImplementationOnce(async () => {
+        controller.abort(reason);
+        return { size: 0, acceptPartialRequests: true };
+      });
+
+      await expect(rangeRequestTokenizer.tokenizer(client, { abortSignal: controller.signal })).rejects.toBe(reason);
+      expect(getResponse).not.toHaveBeenCalled();
+    });
+
+    it('Removes its abort listener when initialization fails', async () => {
+      const { client, getHeadInfo } = createClient();
+      getHeadInfo.mockResolvedValueOnce({ size: 100, acceptPartialRequests: false });
+      const controller = new AbortController();
+
+      await expect(rangeRequestTokenizer.tokenizer(client, { abortSignal: controller.signal })).rejects.toThrow(
+        'Server does not accept partial requests'
+      );
+      expect(abortListeners(controller.signal)).toBe(0);
+    });
+
+    it('Forwards cancellation after initialization and detaches its listener', async () => {
+      const { client, abort } = createClient();
+      const controller = new AbortController();
+      const tokenizer = await rangeRequestTokenizer.tokenizer(client, { abortSignal: controller.signal });
+      expect(abortListeners(controller.signal)).toBe(1);
+
+      controller.abort();
+      await vi.waitFor(() => expect(abort).toHaveBeenCalledTimes(1));
+      expect(abortListeners(controller.signal)).toBe(0);
+      await tokenizer.close();
+    });
+
+    it('Removes its abort listener on close and aborts the client once', async () => {
+      const { client, abort } = createClient();
+      const controller = new AbortController();
+      const tokenizer = await rangeRequestTokenizer.tokenizer(client, { abortSignal: controller.signal });
+
+      await Promise.all([tokenizer.close(), tokenizer.close()]);
+      await tokenizer.close();
+      controller.abort();
+      expect(abort).toHaveBeenCalledTimes(1);
+      expect(abortListeners(controller.signal)).toBe(0);
     });
   });
 
