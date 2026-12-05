@@ -21,7 +21,12 @@ export class RangeRequestFactory {
 
   public async initTokenizer(config?: IRangeRequestConfig): Promise<RangeRequestTokenizer> {
     if (config) {
-      this.config = { ...this.config, ...config };
+      // Options passed as undefined keep their default
+      const defined = Object.fromEntries(Object.entries(config).filter(([, value]) => value !== undefined));
+      const merged: IInternalRangeRequestConfig = { ...this.config, ...defined };
+      validateChunkSize(merged.initialChunkSize, 'initialChunkSize');
+      validateChunkSize(merged.minimumChunkSize, 'minimumChunkSize');
+      this.config = merged;
     }
     const signal = config?.abortSignal;
     signal?.throwIfAborted();
@@ -110,5 +115,17 @@ export class RangeRequestFactory {
       acceptPartialRequests: response.acceptPartialRequests,
       contentRange: response.contentRange
     } as IHeadRequestInfo;
+  }
+}
+
+/**
+ * Validate a chunk size option
+ * @param value - Chunk size in bytes
+ * @param name - Option name used in the error
+ * @throws RangeError if the value is not a positive safe integer
+ */
+function validateChunkSize(value: number, name: string): void {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new RangeError(`${name} must be a positive safe integer`);
   }
 }

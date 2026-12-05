@@ -319,6 +319,44 @@ describe('range-request-client', () => {
     });
   });
 
+  describe('chunk size options', () => {
+    const invalidSizes = [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY];
+
+    function createClient() {
+      const client = new FsRangeRequestClient(path.join(__dirname, 'fixture', '02 - Poxfil - Solid Ground.mp3'));
+      return { client, getHeadInfo: vi.spyOn(client, 'getHeadInfo'), getResponse: vi.spyOn(client, 'getResponse') };
+    }
+
+    it.each(invalidSizes)('Rejects minimumChunkSize %s before requesting metadata', async minimumChunkSize => {
+      const { client, getHeadInfo, getResponse } = createClient();
+      await expect(rangeRequestTokenizer.tokenizer(client, { minimumChunkSize })).rejects.toThrow(RangeError);
+      expect(getHeadInfo).not.toHaveBeenCalled();
+      expect(getResponse).not.toHaveBeenCalled();
+    });
+
+    it.each(invalidSizes)('Rejects initialChunkSize %s before requesting metadata', async initialChunkSize => {
+      const { client, getResponse } = createClient();
+      await expect(
+        rangeRequestTokenizer.tokenizer(client, { initialChunkSize, avoidHeadRequests: true })
+      ).rejects.toThrow(RangeError);
+      expect(getResponse).not.toHaveBeenCalled();
+    });
+
+    it('Uses the default chunk sizes for options passed as undefined', async () => {
+      const { client, getResponse } = createClient();
+      const tokenizer = await rangeRequestTokenizer.tokenizer(client, {
+        minimumChunkSize: undefined,
+        initialChunkSize: undefined
+      });
+      try {
+        await tokenizer.peekBuffer(new Uint8Array(3));
+        expect(getResponse).toHaveBeenCalledWith('GET', [0, 1023]);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+  });
+
   describe('cancellation', () => {
     function createClient() {
       const client = new FsRangeRequestClient(path.join(__dirname, 'fixture', '02 - Poxfil - Solid Ground.mp3'));

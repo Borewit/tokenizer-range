@@ -35,9 +35,6 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
     private rangeRequestClient: IRangeRequestClient,
     private options: IRangeRequestTokenizerOptions
   ) {
-    if (Number.isNaN(options.minimumChunkSize)) {
-      throw new Error('minimumChunkSize must be a number');
-    }
     // The base class forwards the abort signal to abort() and detaches it on abort or close
     super({ fileInfo: options.fileInfo, abortSignal: options.abortSignal });
     this.fileInfo = options.fileInfo;
