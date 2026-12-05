@@ -20,15 +20,23 @@ export class RangeRequestFactory {
   constructor(private rangeRequestClient: IRangeRequestClient) {}
 
   public async initTokenizer(config?: IRangeRequestConfig): Promise<RangeRequestTokenizer> {
+    // Read the options once, so the values validated are the values used after awaiting metadata
+    const { abortSignal: signal, maxBufferSize, onClose } = config ?? {};
     if (config) {
       // Options passed as undefined keep their default
       const defined = Object.fromEntries(Object.entries(config).filter(([, value]) => value !== undefined));
       const merged: IInternalRangeRequestConfig = { ...this.config, ...defined };
       validateChunkSize(merged.initialChunkSize, 'initialChunkSize');
       validateChunkSize(merged.minimumChunkSize, 'minimumChunkSize');
+      if (
+        maxBufferSize !== undefined &&
+        maxBufferSize !== Number.POSITIVE_INFINITY &&
+        !isPositiveSafeInteger(maxBufferSize)
+      ) {
+        throw new RangeError('maxBufferSize must be a positive safe integer or Infinity');
+      }
       this.config = merged;
     }
-    const signal = config?.abortSignal;
     signal?.throwIfAborted();
     // Cancel pending metadata requests; the tokenizer takes over once constructed
     const abortInitialization = () => this.rangeRequestClient.abort();
@@ -49,7 +57,9 @@ export class RangeRequestFactory {
       return new RangeRequestTokenizer(this.rangeRequestClient, {
         fileInfo: headRequestInfo,
         minimumChunkSize: this.config.minimumChunkSize,
-        abortSignal: signal
+        abortSignal: signal,
+        maxBufferSize,
+        onClose
       });
     } finally {
       signal?.removeEventListener('abort', abortInitialization);
@@ -125,7 +135,11 @@ export class RangeRequestFactory {
  * @throws RangeError if the value is not a positive safe integer
  */
 function validateChunkSize(value: number, name: string): void {
-  if (!Number.isSafeInteger(value) || value <= 0) {
+  if (!isPositiveSafeInteger(value)) {
     throw new RangeError(`${name} must be a positive safe integer`);
   }
+}
+
+function isPositiveSafeInteger(value: number): boolean {
+  return Number.isSafeInteger(value) && value > 0;
 }

@@ -2,10 +2,11 @@ import { getEventListeners } from 'node:events';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseFromTokenizer } from 'music-metadata';
+import { BufferSizeError } from 'strtok3';
 import { assert, describe, expect, it, vi } from 'vitest';
 
 import * as rangeRequestTokenizer from '../lib/index.js';
-import type { IRangeRequestClient, IRangeRequestResponse } from '../lib/types.js';
+import type { IRangeRequestClient, IRangeRequestConfig, IRangeRequestResponse } from '../lib/types.js';
 import { FsRangeRequestClient } from './FsRangeRequestClient.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -316,6 +317,86 @@ describe('range-request-client', () => {
       } finally {
         await tokenizer.close();
       }
+    });
+  });
+
+  describe('tokenizer options', () => {
+    const fixturePath = path.join(__dirname, 'fixture', '02 - Poxfil - Solid Ground.mp3');
+    const token = {
+      len: 3,
+      get: (bytes: Uint8Array, offset: number) => new TextDecoder().decode(bytes.subarray(offset, offset + 3))
+    };
+
+    it('Limits token allocations by maxBufferSize, not caller buffers', async () => {
+      const tokenizer = await rangeRequestTokenizer.tokenizer(new FsRangeRequestClient(fixturePath), {
+        maxBufferSize: 3
+      });
+      try {
+        expect(await tokenizer.readToken(token)).toBe('ID3');
+        await expect(tokenizer.readToken({ ...token, len: 4 })).rejects.toThrow(BufferSizeError);
+        await expect(tokenizer.peekToken({ ...token, len: 4 }, 0)).rejects.toThrow(BufferSizeError);
+        expect(tokenizer.position).toBe(3);
+        expect(await tokenizer.peekBuffer(new Uint8Array(4), { position: 0 })).toBe(4);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it.each([0, -1, 1.5, Number.NaN])('Rejects maxBufferSize %s before requesting metadata', async maxBufferSize => {
+      const client = new FsRangeRequestClient(fixturePath);
+      const getHeadInfo = vi.spyOn(client, 'getHeadInfo');
+      await expect(rangeRequestTokenizer.tokenizer(client, { maxBufferSize })).rejects.toThrow(RangeError);
+      expect(getHeadInfo).not.toHaveBeenCalled();
+    });
+
+    it('Uses the options given when initialization started', async () => {
+      const client = new FsRangeRequestClient(fixturePath);
+      const config: IRangeRequestConfig = { maxBufferSize: 3 };
+      const getHeadInfo = client.getHeadInfo.bind(client);
+      vi.spyOn(client, 'getHeadInfo').mockImplementationOnce(async () => {
+        config.maxBufferSize = -1;
+        return getHeadInfo();
+      });
+      const tokenizer = await rangeRequestTokenizer.tokenizer(client, config);
+      try {
+        await expect(tokenizer.readToken({ ...token, len: 4 })).rejects.toThrow(BufferSizeError);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Accepts an unlimited maxBufferSize', async () => {
+      const tokenizer = await rangeRequestTokenizer.tokenizer(new FsRangeRequestClient(fixturePath), {
+        maxBufferSize: Number.POSITIVE_INFINITY
+      });
+      try {
+        expect(await tokenizer.readToken({ ...token, len: 3 })).toBe('ID3');
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Calls onClose once, after aborting the client', async () => {
+      const client = new FsRangeRequestClient(fixturePath);
+      const abort = vi.spyOn(client, 'abort');
+      const onClose = vi.fn(async () => {
+        expect(abort).toHaveBeenCalledTimes(1);
+      });
+      const tokenizer = await rangeRequestTokenizer.tokenizer(client, { onClose });
+
+      await Promise.all([tokenizer.close(), tokenizer.close()]);
+      await tokenizer.close();
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('Shares an onClose failure across close calls', async () => {
+      const failure = new Error('close failed');
+      const onClose = vi.fn().mockRejectedValue(failure);
+      const tokenizer = await rangeRequestTokenizer.tokenizer(new FsRangeRequestClient(fixturePath), { onClose });
+
+      await expect(tokenizer.close()).rejects.toBe(failure);
+      await expect(tokenizer.close()).rejects.toBe(failure);
+      expect(onClose).toHaveBeenCalledTimes(1);
     });
   });
 

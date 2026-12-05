@@ -6,17 +6,16 @@ import {
   type IReadChunkOptions
 } from 'strtok3';
 import { ChunkedFileData } from './chunked-file-data.js';
-import type { IContentRangeType, IHeadRequestInfo, IRangeRequestClient } from './types.js';
+import type { IContentRangeType, IHeadRequestInfo, IRangeRequestClient, IRangeRequestConfig } from './types.js';
 
 const debug = initDebug('range-request-reader');
 
 /** Read options with defaults applied and validated by `normalizeOptions` */
 type INormalizedOptions = IReadChunkOptions & { position: number; length: number };
 
-interface IRangeRequestTokenizerOptions {
+interface IRangeRequestTokenizerOptions extends Pick<IRangeRequestConfig, 'abortSignal' | 'maxBufferSize' | 'onClose'> {
   fileInfo: IHeadRequestInfo;
   minimumChunkSize: number;
-  abortSignal?: AbortSignal;
 }
 
 /**
@@ -36,7 +35,12 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
     private options: IRangeRequestTokenizerOptions
   ) {
     // The base class forwards the abort signal to abort() and detaches it on abort or close
-    super({ fileInfo: options.fileInfo, abortSignal: options.abortSignal });
+    super({
+      fileInfo: options.fileInfo,
+      abortSignal: options.abortSignal,
+      maxBufferSize: options.maxBufferSize,
+      onClose: options.onClose
+    });
     this.fileInfo = options.fileInfo;
     this._fileData = new ChunkedFileData();
   }
