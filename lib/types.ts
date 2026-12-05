@@ -1,7 +1,13 @@
 import type { IRandomAccessFileInfo } from 'strtok3';
 
 export interface IRangeRequestConfig {
+  /**
+   * Calls the range client's `abort()` when fired; use `AbortSignal.timeout(ms)` for a timeout.
+   */
   abortSignal?: AbortSignal;
+  /**
+   * @deprecated Has no effect; use `abortSignal: AbortSignal.timeout(ms)` instead.
+   */
   timeoutInSec?: number;
   avoidHeadRequests?: boolean;
   initialChunkSize?: number;
