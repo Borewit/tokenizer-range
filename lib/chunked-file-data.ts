@@ -121,6 +121,7 @@ export class ChunkedFileData {
     // Could use binary search but not expecting that many blocks to exist.
     for (let i = 0; i < this._fileData.length; i++, insertIx = i) {
       const chunkOffsetStart = this._fileData[i].offset;
+      // Exclusive end: the offset of the first byte after the chunk
       const chunkOffsetEnd = chunkOffsetStart + this._fileData[i].data.byteLength;
 
       if (offsetEnd < chunkOffsetStart - 1) {
@@ -129,7 +130,7 @@ export class ChunkedFileData {
       }
       // If it is adjacent we still consider it part of the range because
       // we're going end up with a single block with all contiguous data.
-      if (offsetStart <= chunkOffsetEnd + 1 && offsetEnd >= chunkOffsetStart - 1) {
+      if (offsetStart <= chunkOffsetEnd && offsetEnd >= chunkOffsetStart - 1) {
         startChunkIx = i;
         break;
       }
@@ -145,22 +146,13 @@ export class ChunkedFileData {
       };
     }
 
-    // Find the ending chunk.
+    // Find the ending chunk: the last chunk overlapping or adjacent to the range end.
+    // Chunks are sorted and the start chunk qualifies, so a match is always found.
     for (let i = startChunkIx; i < this._fileData.length; i++) {
-      const chunkOffsetStart = this._fileData[i].offset;
-      const chunkOffsetEnd = chunkOffsetStart + this._fileData[i].data.byteLength;
-
-      if (offsetEnd >= chunkOffsetStart - 1) {
-        // Candidate for the end chunk, it doesn't mean it is yet.
-        endChunkIx = i;
-      }
-      if (offsetEnd <= chunkOffsetEnd + 1) {
+      if (offsetEnd < this._fileData[i].offset - 1) {
         break;
       }
-    }
-
-    if (endChunkIx === NOT_FOUND) {
-      endChunkIx = startChunkIx;
+      endChunkIx = i;
     }
 
     return {

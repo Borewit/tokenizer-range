@@ -194,6 +194,47 @@ describe('class ChunkedFileData', () => {
         expect(chunk.data).to.eql(sliceData(offset, 70));
       });
     });
+
+    describe('one-byte gaps', () => {
+      it('should keep data separate when it starts one byte after a chunk', () => {
+        chunkedFileData.addData(100, sliceData(100, 50));
+        chunkedFileData.addData(151, sliceData(151, 10));
+
+        expect(chunkedFileData._fileData.length).to.eql(2);
+        expect(chunkedFileData._fileData[1].offset).to.eql(151);
+        expect(getByteAt(chunkedFileData, 151)).to.eql(151);
+        expect(() => getByteAt(chunkedFileData, 150)).toThrow(/hasn't been loaded/);
+      });
+
+      it('should keep data separate when it ends one byte before a chunk', () => {
+        chunkedFileData.addData(100, sliceData(100, 50));
+        chunkedFileData.addData(89, sliceData(89, 10));
+
+        expect(chunkedFileData._fileData.length).to.eql(2);
+        expect(getByteAt(chunkedFileData, 98)).to.eql(98);
+        expect(() => getByteAt(chunkedFileData, 99)).toThrow(/hasn't been loaded/);
+      });
+
+      it('should merge both neighbouring chunks when data fills a one-byte gap', () => {
+        chunkedFileData.addData(151, sliceData(151, 10));
+        chunkedFileData.addData(100, sliceData(100, 50));
+        chunkedFileData.addData(150, sliceData(150, 1));
+
+        expect(chunkedFileData._fileData.length).to.eql(1);
+        expect(chunkedFileData._fileData[0].offset).to.eql(100);
+        expect(chunkedFileData._fileData[0].data).to.eql(sliceData(100, 61));
+        expect(chunkedFileData.hasDataRange(100, 160)).to.eql(true);
+      });
+
+      it('should read the bytes actually available up to a one-byte gap', () => {
+        chunkedFileData.addData(100, sliceData(100, 50));
+        chunkedFileData.addData(151, sliceData(151, 10));
+
+        const buffer = new Uint8Array(20);
+        expect(chunkedFileData.readToBuffer(buffer, 0, 140, 20)).to.eql(10);
+        expect(buffer.subarray(0, 10)).to.eql(sliceData(140, 10));
+      });
+    });
   });
 
   describe('range chunks', () => {
@@ -273,6 +314,26 @@ describe('class ChunkedFileData', () => {
       const range = chunkedFileData._getChunkRange(250, 270);
       expect(range.startIx).to.eql(1, 'startIx');
       expect(range.endIx).to.eql(1, 'endIx');
+    });
+
+    it('should find no range when offset starts one byte after a chunk', () => {
+      const range = chunkedFileData._getChunkRange(251, 270);
+      expect(range.startIx).to.eql(NOT_FOUND, 'startIx');
+      expect(range.endIx).to.eql(NOT_FOUND, 'endIx');
+      expect(range.insertIx).to.eql(2, 'insertIx');
+    });
+
+    it('should find no range when offset ends one byte before a chunk', () => {
+      const range = chunkedFileData._getChunkRange(170, 198);
+      expect(range.startIx).to.eql(NOT_FOUND, 'startIx');
+      expect(range.endIx).to.eql(NOT_FOUND, 'endIx');
+      expect(range.insertIx).to.eql(1, 'insertIx');
+    });
+
+    it('should include a chunk right adjacent to the end of the offset range', () => {
+      const range = chunkedFileData._getChunkRange(240, 299);
+      expect(range.startIx).to.eql(1, 'startIx');
+      expect(range.endIx).to.eql(2, 'endIx');
     });
   });
 
