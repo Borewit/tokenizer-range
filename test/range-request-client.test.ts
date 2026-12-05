@@ -108,6 +108,95 @@ describe('range-request-client', () => {
     }
   });
 
+  it('Keeps HEAD metadata the GET probe does not provide when HEAD omits the size', async () => {
+    const contentRange = rangeRequestTokenizer.parseContentRange('bytes 0-4/8');
+    class HeadInfo {
+      get size() {
+        return 0;
+      }
+      get mimeType() {
+        return 'audio/mpeg';
+      }
+      get path() {
+        return '/file.mp3';
+      }
+      get url() {
+        return 'https://example.com/file.mp3';
+      }
+      get acceptPartialRequests() {
+        return true;
+      }
+    }
+    const getResponse = async () => ({
+      size: 8,
+      url: 'https://cdn.example.com/file.mp3',
+      mimeType: undefined,
+      acceptPartialRequests: true,
+      contentRange,
+      arrayBuffer: async () => new Uint8Array(5)
+    });
+    const tokenizer = await rangeRequestTokenizer.tokenizer(
+      { getHeadInfo: async () => new HeadInfo(), getResponse, abort: vi.fn() },
+      { initialChunkSize: 4, minimumChunkSize: 4 }
+    );
+    try {
+      expect(tokenizer.fileInfo.size).toBe(8);
+      expect(tokenizer.fileInfo.mimeType).toBe('audio/mpeg');
+      expect(tokenizer.fileInfo.path).toBe('/file.mp3');
+      expect(tokenizer.fileInfo.url).toBe('https://cdn.example.com/file.mp3');
+    } finally {
+      await tokenizer.close();
+    }
+  });
+
+  it('Does not keep the HEAD size 0 when the GET probe reports no total size', async () => {
+    const contentRange = rangeRequestTokenizer.parseContentRange('bytes 0-4/*');
+    // An adapter derives the size from the total length, which `*` leaves unknown
+    const getResponse = async () =>
+      ({
+        size: contentRange.instanceLength,
+        acceptPartialRequests: true,
+        contentRange,
+        arrayBuffer: async () => new Uint8Array(5)
+      }) as IRangeRequestResponse;
+    const tokenizer = await rangeRequestTokenizer.tokenizer(
+      {
+        getHeadInfo: async () => ({ size: 0, mimeType: 'audio/mpeg', acceptPartialRequests: true }),
+        getResponse,
+        abort: vi.fn()
+      },
+      { initialChunkSize: 4, minimumChunkSize: 4 }
+    );
+    try {
+      expect(tokenizer.fileInfo.size).toBeUndefined();
+      expect(tokenizer.fileInfo.mimeType).toBe('audio/mpeg');
+    } finally {
+      await tokenizer.close();
+    }
+  });
+
+  it('Uses the GET probe metadata when the client has no HEAD request', async () => {
+    const contentRange = rangeRequestTokenizer.parseContentRange('bytes 0-4/8');
+    const getResponse = vi.fn(async () => ({
+      size: 8,
+      mimeType: 'audio/mpeg',
+      acceptPartialRequests: true,
+      contentRange,
+      arrayBuffer: async () => new Uint8Array(5)
+    }));
+    const tokenizer = await rangeRequestTokenizer.tokenizer(
+      { getResponse, abort: vi.fn() },
+      { initialChunkSize: 4, minimumChunkSize: 4 }
+    );
+    try {
+      expect(getResponse).toHaveBeenCalledWith('GET', [0, 4]);
+      expect(tokenizer.fileInfo.size).toBe(8);
+      expect(tokenizer.fileInfo.mimeType).toBe('audio/mpeg');
+    } finally {
+      await tokenizer.close();
+    }
+  });
+
   it('Preserves file info exposed through prototype getters on the GET probe response', async () => {
     const contentRange = rangeRequestTokenizer.parseContentRange('bytes 0-4/8');
     class GetterResponse {
