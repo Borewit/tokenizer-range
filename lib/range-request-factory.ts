@@ -23,26 +23,46 @@ export class RangeRequestFactory {
     if (config) {
       this.config = { ...this.config, ...config };
     }
-    const headRequestInfo = await this.getHeadRequestInfo();
-    if (!headRequestInfo.acceptPartialRequests) {
-      throw new Error('Server does not accept partial requests');
+    const signal = config?.abortSignal;
+    signal?.throwIfAborted();
+    // Cancel pending metadata requests; the tokenizer takes over once constructed
+    const abortInitialization = () => this.rangeRequestClient.abort();
+    signal?.addEventListener('abort', abortInitialization, { once: true });
+    try {
+      let headRequestInfo: IHeadRequestInfo;
+      try {
+        headRequestInfo = await this.getHeadRequestInfo(signal);
+      } catch (error) {
+        // A client aborted by the signal may reject with its own error: report the abort reason instead
+        signal?.throwIfAborted();
+        throw error;
+      }
+      signal?.throwIfAborted();
+      if (!headRequestInfo.acceptPartialRequests) {
+        throw new Error('Server does not accept partial requests');
+      }
+      return new RangeRequestTokenizer(this.rangeRequestClient, {
+        fileInfo: headRequestInfo,
+        minimumChunkSize: this.config.minimumChunkSize,
+        abortSignal: signal
+      });
+    } finally {
+      signal?.removeEventListener('abort', abortInitialization);
     }
-    return new RangeRequestTokenizer(this.rangeRequestClient, {
-      fileInfo: headRequestInfo,
-      minimumChunkSize: this.config.minimumChunkSize,
-      abortSignal: config?.abortSignal
-    });
   }
 
   /**
    * Get file information, an HTTP-client may implement this doing a HEAD request
+   * @param signal - Abort signal of the current initialization, checked before a fallback GET request
    * @return Promise with head-request-info, extending tokenizer file-info.
    */
-  public getHeadRequestInfo(): Promise<IHeadRequestInfo> {
-    return this.config.avoidHeadRequests ? this.fetchFileInfoWithGetRequest() : this.fetchFileInfoWithHeadRequest();
+  public getHeadRequestInfo(signal?: AbortSignal): Promise<IHeadRequestInfo> {
+    return this.config.avoidHeadRequests
+      ? this.fetchFileInfoWithGetRequest()
+      : this.fetchFileInfoWithHeadRequest(signal);
   }
 
-  private async fetchFileInfoWithHeadRequest(): Promise<IHeadRequestInfo> {
+  private async fetchFileInfoWithHeadRequest(signal?: AbortSignal): Promise<IHeadRequestInfo> {
     debug('_fetchSizeWithHeadRequest()');
     if (this.rangeRequestClient.getHeadInfo) {
       const info = await this.rangeRequestClient.getHeadInfo();
@@ -56,6 +76,7 @@ export class RangeRequestFactory {
     // Content-Length not provided by the server, fallback to
     // GET requests.
     debug('Content-Length not provided by the server, fallback to GET requests');
+    signal?.throwIfAborted();
     return this.fetchFileInfoWithGetRequest();
   }
 
