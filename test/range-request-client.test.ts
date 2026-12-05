@@ -1,8 +1,9 @@
 import { getEventListeners } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseFromTokenizer } from 'music-metadata';
-import { BufferSizeError } from 'strtok3';
+import { BufferSizeError, createTokenizerView, isRandomAccessTokenizer, TokenizerBoundaryError } from 'strtok3';
 import { assert, describe, expect, it, vi } from 'vitest';
 
 import * as rangeRequestTokenizer from '../lib/index.js';
@@ -314,6 +315,67 @@ describe('range-request-client', () => {
         await tokenizer.peekBuffer(buffer, { position: 0 });
         expect(await tokenizer.peekBuffer(buffer, { position: 5 })).toBe(4);
         expect(buffer).toEqual(fileData.slice(5, 9));
+      } finally {
+        await tokenizer.close();
+      }
+    });
+  });
+
+  describe('strtok3 tokenizer views', () => {
+    const fixturePath = path.join(__dirname, 'fixture', '02 - Poxfil - Solid Ground.mp3');
+
+    async function createTokenizer() {
+      const client = new FsRangeRequestClient(fixturePath);
+      const getResponse = vi.spyOn(client, 'getResponse');
+      const tokenizer = await rangeRequestTokenizer.tokenizer(client, { minimumChunkSize: 16 });
+      const fileData = new Uint8Array(await readFile(fixturePath));
+      return { tokenizer, getResponse, fileData };
+    }
+
+    it('Reads and peeks through a view at a nonzero source position', async () => {
+      const { tokenizer, getResponse, fileData } = await createTokenizer();
+      try {
+        expect(isRandomAccessTokenizer(tokenizer)).toBe(true);
+        tokenizer.setPosition(10);
+        const view = createTokenizerView(tokenizer, 20);
+        expect(view.position).toBe(0);
+
+        view.setPosition(5);
+        expect(tokenizer.position).toBe(15);
+
+        const buffer = new Uint8Array(4);
+        expect(await view.peekBuffer(buffer)).toBe(4);
+        expect(buffer).toEqual(fileData.slice(15, 19));
+        expect(view.position).toBe(5);
+        expect(tokenizer.position).toBe(15);
+
+        expect(await view.readBuffer(buffer)).toBe(4);
+        expect(buffer).toEqual(fileData.slice(15, 19));
+        expect(view.position).toBe(9);
+        expect(tokenizer.position).toBe(19);
+
+        const requests = getResponse.mock.calls.length;
+        await expect(view.readBuffer(new Uint8Array(4), { position: 18 })).rejects.toThrow(TokenizerBoundaryError);
+        expect(getResponse).toHaveBeenCalledTimes(requests);
+        expect(tokenizer.position).toBe(19);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Leaves the source usable at the consumed position after closing a partial view', async () => {
+      const { tokenizer, fileData } = await createTokenizer();
+      try {
+        tokenizer.setPosition(10);
+        const view = createTokenizerView(tokenizer, 20);
+        await view.readBuffer(new Uint8Array(4));
+        await view.close();
+        expect(tokenizer.position).toBe(14);
+
+        const buffer = new Uint8Array(3);
+        expect(await tokenizer.readBuffer(buffer)).toBe(3);
+        expect(buffer).toEqual(fileData.slice(14, 17));
+        expect(tokenizer.position).toBe(17);
       } finally {
         await tokenizer.close();
       }
