@@ -1,18 +1,12 @@
-const NOT_FOUND = -1;
-
 export interface IChunk {
   offset: number;
   data: Uint8Array;
 }
 
-export interface IChunkRange {
-  startIx: number;
-  endIx: number;
-  insertIx?: number;
-}
-
 /**
  * Keeps track of data chunks (partial downloaded file fragments).
+ *
+ * Chunks are sorted by offset and never overlap; adjacent chunks are kept apart, so adding data copies at most the stored bytes it partly overlaps.
  *
  * Based on "ChunkedFileData"  written by António Afonso
  * https://github.com/aadsm/jsmediatags/blob/master/src/ChunkedFileData.js
@@ -22,142 +16,98 @@ export class ChunkedFileData {
 
   /**
    * Adds data to the file storage at a specific offset.
+   * The new data replaces stored bytes it overlaps; the bytes kept from a partly overlapped chunk are copied,
+   * so the replaced buffer is not kept alive.
    */
   public addData(offset: number, data: Uint8Array): void {
-    const offsetEnd = offset + data.byteLength - 1;
-    const chunkRange = this._getChunkRange(offset, offsetEnd);
-
-    if (chunkRange.startIx === NOT_FOUND) {
-      this._fileData.splice(chunkRange.insertIx || 0, 0, {
-        offset,
-        data
-      });
-    } else {
-      // If the data to add collides with existing chunks we prepend and
-      // append data from the half colliding chunks to make the collision at
-      // 100%. The new data can then replace all the colliding chunkes.
-      const firstChunk = this._fileData[chunkRange.startIx];
-      const lastChunk = this._fileData[chunkRange.endIx];
-      const needsPrepend = offset > firstChunk.offset;
-      const needsAppend = offsetEnd < lastChunk.offset + lastChunk.data.byteLength - 1;
-
-      const chunk = {
-        offset: Math.min(offset, firstChunk.offset),
-        data
-      };
-
-      if (needsPrepend) {
-        const slicedData = firstChunk.data.slice(0, offset - firstChunk.offset);
-        chunk.data = this._concatData(slicedData, data);
-      }
-
-      if (needsAppend) {
-        // Use the lastChunk because the slice logic is easier to handle.
-
-        const slicedData = chunk.data.slice(0, lastChunk.offset - chunk.offset);
-        chunk.data = this._concatData(slicedData, lastChunk.data);
-      }
-
-      this._fileData.splice(chunkRange.startIx, chunkRange.endIx - chunkRange.startIx + 1, chunk);
+    if (data.byteLength === 0) {
+      return;
     }
+    const end = offset + data.byteLength;
+    const first = this._firstChunkEndingAfter(offset);
+    let last = first;
+    while (last < this._fileData.length && this._fileData[last].offset < end) {
+      last++;
+    }
+
+    const chunks: IChunk[] = [];
+    if (first < last) {
+      const head = this._fileData[first];
+      if (head.offset < offset) {
+        chunks.push({ offset: head.offset, data: head.data.slice(0, offset - head.offset) });
+      }
+    }
+    chunks.push({ offset, data });
+    if (first < last) {
+      const tail = this._fileData[last - 1];
+      if (tail.offset + tail.data.byteLength > end) {
+        chunks.push({ offset: end, data: tail.data.slice(end - tail.offset) });
+      }
+    }
+    this._fileData.splice(first, last - first, ...chunks);
   }
 
+  /**
+   * @param offsetStart - First byte position
+   * @param offsetEnd - Last byte position (inclusive)
+   * @return True if every byte in the range is stored
+   */
   public hasDataRange(offsetStart: number, offsetEnd: number): boolean {
-    for (let i = 0; i < this._fileData.length; i++) {
+    let position = offsetStart;
+    for (let i = this._firstChunkEndingAfter(offsetStart); i < this._fileData.length; i++) {
       const chunk = this._fileData[i];
-      if (offsetEnd < chunk.offset) {
+      if (chunk.offset > position) {
         return false;
       }
-
-      if (offsetStart >= chunk.offset && offsetEnd < chunk.offset + chunk.data.byteLength) {
+      position = chunk.offset + chunk.data.byteLength;
+      if (position > offsetEnd) {
         return true;
       }
     }
     return false;
   }
 
+  /**
+   * Copy stored data into a buffer, up to the first byte not stored
+   * @param buffer - Target buffer
+   * @param offset - Offset in the target buffer
+   * @param position - File position to read from
+   * @param length - Number of bytes to read
+   * @return Number of bytes copied
+   */
   public readToBuffer(buffer: Uint8Array, offset: number, position: number, length: number): number {
-    const _pos_offset = position;
-    let dataChunk: IChunk;
-
-    for (let i = 0; i < this._fileData.length; i++) {
-      const dataChunkStart = this._fileData[i].offset;
-      const dataChunkEnd = dataChunkStart + this._fileData[i].data.byteLength;
-
-      if (_pos_offset >= dataChunkStart && _pos_offset < dataChunkEnd) {
-        dataChunk = this._fileData[i];
-        const chunkOffset = _pos_offset - dataChunkStart;
-        let chunkLength = Math.min(length, dataChunk.data.byteLength - chunkOffset);
-        buffer.set(dataChunk.data.subarray(chunkOffset, chunkOffset + chunkLength), offset);
-        if (chunkLength < length) {
-          chunkLength += this.readToBuffer(buffer, offset + chunkLength, position + chunkLength, length - chunkLength);
-        }
-        return chunkLength;
+    let copied = 0;
+    for (let i = this._firstChunkEndingAfter(position); i < this._fileData.length && copied < length; i++) {
+      const chunk = this._fileData[i];
+      const filePosition = position + copied;
+      if (chunk.offset > filePosition) {
+        break;
       }
+      const chunkOffset = filePosition - chunk.offset;
+      const chunkLength = Math.min(length - copied, chunk.data.byteLength - chunkOffset);
+      buffer.set(chunk.data.subarray(chunkOffset, chunkOffset + chunkLength), offset + copied);
+      copied += chunkLength;
     }
-    return 0;
-  }
-
-  private _concatData(buffer1: Uint8Array, buffer2: Uint8Array): Uint8Array {
-    const tmp = new Uint8Array(buffer1.byteLength + buffer2.byteLength);
-    tmp.set(new Uint8Array(buffer1), 0);
-    tmp.set(new Uint8Array(buffer2), buffer1.byteLength);
-    return tmp;
+    return copied;
   }
 
   /**
-   * Finds the chunk range that overlaps the [offsetStart-1,offsetEnd+1] range.
-   * When a chunk is adjacent to the offset we still consider it part of the
-   * range (this is the situation of offsetStart-1 or offsetEnd+1).
-   * When no chunks are found `insertIx` denotes the index where the data
-   * should be inserted in the data list (startIx == NOT_FOUND and endIX ==
-   * NOT_FOUND).
+   * Binary search for the first chunk which ends after the given position
+   * @param position - File position
+   * @return Index of that chunk, or the number of chunks if all chunks end at or before the position
    */
-  private _getChunkRange(offsetStart: number, offsetEnd: number): IChunkRange {
-    let startChunkIx = NOT_FOUND;
-    let endChunkIx = NOT_FOUND;
-    let insertIx = 0;
-
-    // Could use binary search but not expecting that many blocks to exist.
-    for (let i = 0; i < this._fileData.length; i++, insertIx = i) {
-      const chunkOffsetStart = this._fileData[i].offset;
-      // Exclusive end: the offset of the first byte after the chunk
-      const chunkOffsetEnd = chunkOffsetStart + this._fileData[i].data.byteLength;
-
-      if (offsetEnd < chunkOffsetStart - 1) {
-        // This offset range doesn't overlap with any chunks.
-        break;
-      }
-      // If it is adjacent we still consider it part of the range because
-      // we're going end up with a single block with all contiguous data.
-      if (offsetStart <= chunkOffsetEnd && offsetEnd >= chunkOffsetStart - 1) {
-        startChunkIx = i;
-        break;
+  private _firstChunkEndingAfter(position: number): number {
+    let low = 0;
+    let high = this._fileData.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      const chunk = this._fileData[middle];
+      if (chunk.offset + chunk.data.byteLength > position) {
+        high = middle;
+      } else {
+        low = middle + 1;
       }
     }
-
-    // No starting chunk was found, meaning that the offset is either before
-    // or after the current stored chunks.
-    if (startChunkIx === NOT_FOUND) {
-      return {
-        startIx: NOT_FOUND,
-        endIx: NOT_FOUND,
-        insertIx
-      };
-    }
-
-    // Find the ending chunk: the last chunk overlapping or adjacent to the range end.
-    // Chunks are sorted and the start chunk qualifies, so a match is always found.
-    for (let i = startChunkIx; i < this._fileData.length; i++) {
-      if (offsetEnd < this._fileData[i].offset - 1) {
-        break;
-      }
-      endChunkIx = i;
-    }
-
-    return {
-      startIx: startChunkIx,
-      endIx: endChunkIx
-    };
+    return low;
   }
 }

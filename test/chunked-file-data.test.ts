@@ -3,9 +3,7 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ChunkedFileData, type IChunk, type IChunkRange } from '../lib/chunked-file-data.js';
-
-const NOT_FOUND = -1;
+import { ChunkedFileData, type IChunk } from '../lib/chunked-file-data.js';
 
 function getByteAt(chunkedFileData: ChunkedFileData | PublicChunkedFileData, offset: number): number {
   const buf = new Uint8Array(1);
@@ -18,13 +16,17 @@ function getByteAt(chunkedFileData: ChunkedFileData | PublicChunkedFileData, off
   return buf[0];
 }
 
+function read(chunkedFileData: PublicChunkedFileData, position: number, length: number): Uint8Array {
+  const buffer = new Uint8Array(length);
+  expect(chunkedFileData.readToBuffer(buffer, 0, position, length)).to.eql(length);
+  return buffer;
+}
+
 interface PublicChunkedFileData {
   _fileData: IChunk[];
   addData(offset: number, data: Uint8Array): void;
   hasDataRange(offsetStart: number, offsetEnd: number): boolean;
   readToBuffer(buffer: Uint8Array, offset: number, position: number, length: number): number;
-  _concatData(buffer1: Uint8Array, buffer2: Uint8Array): Uint8Array;
-  _getChunkRange(offsetStart: number, offsetEnd: number): IChunkRange;
 }
 
 describe('class ChunkedFileData', () => {
@@ -102,96 +104,87 @@ describe('class ChunkedFileData', () => {
         chunkedFileData.addData(300, someData.slice(300, 350));
       });
 
-      it('should expand chunk when data has more data at the tail', () => {
-        const offset = 120;
-        const data = sliceData(offset, 50);
-        const chunksCount = chunkedFileData._fileData.length;
-        chunkedFileData.addData(offset, data);
+      it('should extend stored data when data has more data at the tail', () => {
+        chunkedFileData.addData(120, sliceData(120, 50));
 
-        expect(chunkedFileData._fileData.length).to.eql(chunksCount);
-        const chunk = chunkedFileData._fileData[0];
-        expect(chunk.offset).to.eql(100);
-        const expectedData = sliceData(100, 70);
-        expect(chunk.data).to.eql(expectedData);
+        expect(read(chunkedFileData, 100, 70)).to.eql(sliceData(100, 70));
+        expect(chunkedFileData.hasDataRange(100, 169)).to.eql(true);
+        expect(chunkedFileData.hasDataRange(100, 170)).to.eql(false);
       });
 
-      it('should expand chunk when data coincides exactly with the end of a chunk', () => {
-        const offset = 150;
-        const data = sliceData(offset, 20);
-        const chunksCount = chunkedFileData._fileData.length;
+      it('should extend stored data when data coincides exactly with the end of a chunk', () => {
+        chunkedFileData.addData(150, sliceData(150, 20));
 
-        chunkedFileData.addData(offset, data);
-        expect(chunkedFileData._fileData.length).to.eql(chunksCount);
-        const chunk = chunkedFileData._fileData[0];
-        expect(chunk.data).to.eql(sliceData(100, 70));
+        expect(read(chunkedFileData, 100, 70)).to.eql(sliceData(100, 70));
+        expect(chunkedFileData.hasDataRange(100, 169)).to.eql(true);
       });
 
-      it('should expand chunk when data has more data at the head', () => {
-        const offset = 80;
-        const data = sliceData(offset, 50);
-        const chunksCount = chunkedFileData._fileData.length;
-        chunkedFileData.addData(offset, data);
+      it('should extend stored data when data has more data at the head', () => {
+        chunkedFileData.addData(80, sliceData(80, 50));
 
-        expect(chunkedFileData._fileData.length).to.eql(chunksCount);
-        const chunk = chunkedFileData._fileData[0];
-        expect(chunk.offset).to.eql(offset);
-        expect(chunk.data).to.eql(sliceData(offset, 70));
+        expect(read(chunkedFileData, 80, 70)).to.eql(sliceData(80, 70));
+        expect(chunkedFileData.hasDataRange(80, 149)).to.eql(true);
+        expect(chunkedFileData.hasDataRange(79, 149)).to.eql(false);
       });
 
-      it('should expand chunk when data coincides exactly with the start of a chunk', () => {
-        const offset = 180;
-        const data = sliceData(offset, 20);
-        const chunksCount = chunkedFileData._fileData.length;
+      it('should extend stored data when data coincides exactly with the start of a chunk', () => {
+        chunkedFileData.addData(180, sliceData(180, 20));
 
-        chunkedFileData.addData(offset, data);
-        expect(chunkedFileData._fileData.length).to.eql(chunksCount);
-        const chunk = chunkedFileData._fileData[1];
-        expect(chunk.data).to.eql(sliceData(180, 70));
+        expect(read(chunkedFileData, 180, 70)).to.eql(sliceData(180, 70));
+        expect(chunkedFileData.hasDataRange(180, 249)).to.eql(true);
       });
 
-      it('should replace chunks when data overlaps at the head and at the tail', () => {
-        const offset = 140;
-        const data = sliceData(offset, 70);
-        const chunksCount = chunkedFileData._fileData.length;
-        chunkedFileData.addData(offset, data);
+      it('should join chunks when data overlaps one at the head and another at the tail', () => {
+        chunkedFileData.addData(140, sliceData(140, 70));
 
-        expect(chunkedFileData._fileData.length).to.eql(chunksCount - 1);
-        const chunk = chunkedFileData._fileData[0];
-        expect(chunk.offset).to.eql(100);
-        expect(chunk.data).to.eql(sliceData(100, 150));
+        expect(read(chunkedFileData, 100, 150)).to.eql(sliceData(100, 150));
+        expect(chunkedFileData.hasDataRange(100, 249)).to.eql(true);
       });
 
-      it('should not change chunks when data is already stored', () => {
-        const offset = 100;
-        const data = sliceData(offset, 50);
-        const chunksCount = chunkedFileData._fileData.length;
+      it('should keep stored data when the same data is added again', () => {
+        chunkedFileData.addData(100, sliceData(100, 50));
 
-        chunkedFileData.addData(offset, data);
-        expect(chunkedFileData._fileData.length).to.eql(chunksCount);
-        const chunk = chunkedFileData._fileData[0];
-        expect(chunk.data).to.eql(sliceData(offset, 50));
+        expect(read(chunkedFileData, 100, 50)).to.eql(sliceData(100, 50));
+        expect(chunkedFileData.hasDataRange(100, 150)).to.eql(false);
       });
 
-      it('should remove chunks that are covered by new data', () => {
-        const offset = 50;
-        const data = sliceData(offset, 220);
-        const chunksCount = chunkedFileData._fileData.length;
+      it('should replace chunks that are covered by new data', () => {
+        chunkedFileData.addData(50, sliceData(50, 220));
 
-        chunkedFileData.addData(offset, data);
-        expect(chunkedFileData._fileData.length).to.eql(chunksCount - 1);
-        const chunk = chunkedFileData._fileData[0];
-        expect(chunk.data).to.eql(sliceData(offset, 220));
+        expect(read(chunkedFileData, 50, 220)).to.eql(sliceData(50, 220));
+        expect(chunkedFileData._fileData.map(chunk => chunk.offset)).to.eql([50, 300]);
       });
 
       it('should add data that completely covers an existing chunk', () => {
-        const offset = 100;
-        const data = sliceData(offset, 70);
-        const chunksCount = chunkedFileData._fileData.length;
+        chunkedFileData.addData(100, sliceData(100, 70));
 
-        chunkedFileData.addData(offset, data);
-        expect(chunkedFileData._fileData.length).to.eql(chunksCount);
-        const chunk = chunkedFileData._fileData[0];
-        expect(chunk.data).to.eql(sliceData(offset, 70));
+        expect(read(chunkedFileData, 100, 70)).to.eql(sliceData(100, 70));
+        expect(chunkedFileData._fileData.map(chunk => chunk.offset)).to.eql([100, 200, 300]);
+      });
+
+      it('should not keep a replaced buffer alive through the bytes kept from it', () => {
+        const stored = sliceData(0, 400);
+        const fresh = new ChunkedFileData() as unknown as PublicChunkedFileData;
+        fresh.addData(0, stored);
+        fresh.addData(10, sliceData(10, 380));
+
+        const [head, middle, tail] = fresh._fileData;
+        expect(head.data.buffer).not.toBe(stored.buffer);
+        expect(head.data.buffer.byteLength).toBe(10);
+        expect(tail.data.buffer).not.toBe(stored.buffer);
+        expect(tail.data.buffer.byteLength).toBe(10);
+        expect(middle.data).toEqual(sliceData(10, 380));
+        expect(read(fresh, 0, 400)).toEqual(stored);
+      });
+
+      it('should replace only the overlapped bytes of a stored chunk', () => {
+        const replacement = new Uint8Array(10).fill(0xff);
+        chunkedFileData.addData(120, replacement);
+
+        expect(read(chunkedFileData, 100, 20)).to.eql(sliceData(100, 20));
+        expect(read(chunkedFileData, 120, 10)).to.eql(replacement);
+        expect(read(chunkedFileData, 130, 20)).to.eql(sliceData(130, 20));
+        expect(chunkedFileData.hasDataRange(100, 149)).to.eql(true);
       });
     });
 
@@ -215,14 +208,12 @@ describe('class ChunkedFileData', () => {
         expect(() => getByteAt(chunkedFileData, 99)).toThrow(/hasn't been loaded/);
       });
 
-      it('should merge both neighbouring chunks when data fills a one-byte gap', () => {
+      it('should join both neighbouring chunks when data fills a one-byte gap', () => {
         chunkedFileData.addData(151, sliceData(151, 10));
         chunkedFileData.addData(100, sliceData(100, 50));
         chunkedFileData.addData(150, sliceData(150, 1));
 
-        expect(chunkedFileData._fileData.length).to.eql(1);
-        expect(chunkedFileData._fileData[0].offset).to.eql(100);
-        expect(chunkedFileData._fileData[0].data).to.eql(sliceData(100, 61));
+        expect(read(chunkedFileData, 100, 61)).to.eql(sliceData(100, 61));
         expect(chunkedFileData.hasDataRange(100, 160)).to.eql(true);
       });
 
@@ -235,105 +226,67 @@ describe('class ChunkedFileData', () => {
         expect(buffer.subarray(0, 10)).to.eql(sliceData(140, 10));
       });
     });
+
+    describe('sequential data', () => {
+      it('should store appended data without copying stored data', () => {
+        const chunks = Array.from({ length: 100 }, (_, index) => sliceData(index * 4, 4));
+        chunks.forEach((chunk, index) => {
+          chunkedFileData.addData(index * 4, chunk);
+        });
+
+        expect(chunkedFileData._fileData.map(chunk => chunk.data)).toEqual(chunks);
+        chunkedFileData._fileData.forEach((stored, index) => {
+          expect(stored.data).toBe(chunks[index]);
+        });
+      });
+
+      it('should read across many adjacent chunks', () => {
+        for (let offset = 0; offset < 400; offset += 4) {
+          chunkedFileData.addData(offset, sliceData(offset, 4));
+        }
+
+        expect(chunkedFileData.hasDataRange(0, 399)).to.eql(true);
+        expect(read(chunkedFileData, 0, 400)).to.eql(someData);
+        expect(read(chunkedFileData, 13, 250)).to.eql(sliceData(13, 250));
+      });
+
+      it('should ignore empty data', () => {
+        chunkedFileData.addData(100, new Uint8Array(0));
+
+        expect(chunkedFileData._fileData.length).to.eql(0);
+      });
+    });
   });
 
-  describe('range chunks', () => {
+  describe('chunk lookup', () => {
     beforeEach(() => {
-      chunkedFileData.addData(100, someData.slice(100, 150));
-      chunkedFileData.addData(200, someData.slice(200, 250));
-      chunkedFileData.addData(300, someData.slice(300, 350));
+      for (let offset = 0; offset < 400; offset += 20) {
+        chunkedFileData.addData(offset, sliceData(offset, 10));
+      }
     });
 
-    it('should find no range when no chunks exist', () => {
-      chunkedFileData = new ChunkedFileData() as unknown as PublicChunkedFileData;
-
-      const range = chunkedFileData._getChunkRange(100, 200);
-      expect(range.startIx).equals(NOT_FOUND, 'startIx');
-      expect(range.endIx).equals(NOT_FOUND, 'endIx');
-      expect(range.insertIx).equals(0, 'insertIx');
+    it('should find data in any of many chunks', () => {
+      for (let offset = 0; offset < 400; offset += 20) {
+        expect(getByteAt(chunkedFileData, offset + 9)).to.eql((offset + 9) % 256);
+        expect(() => getByteAt(chunkedFileData, offset + 10)).toThrow(/hasn't been loaded/);
+      }
     });
 
-    it('should find no range when offset is before any chunk', () => {
-      const range = chunkedFileData._getChunkRange(50, 70);
-      expect(range.startIx).to.eql(NOT_FOUND, 'startIx');
-      expect(range.endIx).to.eql(NOT_FOUND, 'endIx');
-      expect(range.insertIx).to.eql(0, 'insertIx');
+    it('should report gaps between many chunks', () => {
+      expect(chunkedFileData.hasDataRange(380, 389)).to.eql(true);
+      expect(chunkedFileData.hasDataRange(380, 390)).to.eql(false);
+      expect(chunkedFileData.hasDataRange(395, 399)).to.eql(false);
+      expect(chunkedFileData.hasDataRange(500, 510)).to.eql(false);
     });
 
-    it('should find no range when offset is after all chunks', () => {
-      const range = chunkedFileData._getChunkRange(500, 600);
-      expect(range.startIx).to.eql(NOT_FOUND, 'startIx');
-      expect(range.endIx).to.eql(NOT_FOUND, 'endIx');
-      expect(range.insertIx).to.eql(3, 'insertIx');
-    });
+    it('should keep chunks sorted when data is added out of order', () => {
+      chunkedFileData.addData(15, sliceData(15, 3));
+      chunkedFileData.addData(395, sliceData(395, 5));
 
-    it('should find no range when offset is between chunks', () => {
-      const range = chunkedFileData._getChunkRange(170, 190);
-      expect(range.startIx).to.eql(NOT_FOUND, 'startIx');
-      expect(range.endIx).to.eql(NOT_FOUND, 'endIx');
-      expect(range.insertIx).to.eql(1, 'insertIx');
-    });
-
-    it('should find a range when offset completly overlaps a chunk', () => {
-      const range = chunkedFileData._getChunkRange(170, 270);
-      expect(range.startIx).to.eql(1, 'startIx');
-      expect(range.endIx).to.eql(1, 'endIx');
-    });
-
-    it('should find a range when offset completly overlaps several chunks', () => {
-      const range = chunkedFileData._getChunkRange(50, 500);
-      expect(range.startIx).to.eql(0, 'startIx');
-      expect(range.endIx).to.eql(2, 'endIx');
-    });
-
-    it('should find a range when offset is completly overlapped by a chunk', () => {
-      const range = chunkedFileData._getChunkRange(210, 240);
-      expect(range.startIx).to.eql(1, 'startIx');
-      expect(range.endIx).to.eql(1, 'endIx');
-    });
-
-    it('should find a range when offset head partially overlapps a chunk', () => {
-      const range = chunkedFileData._getChunkRange(210, 270);
-      expect(range.startIx).to.eql(1, 'startIx');
-      expect(range.endIx).to.eql(1, 'endIx');
-    });
-
-    it('should find a range when offset tail partially overlapps a chunk', () => {
-      const range = chunkedFileData._getChunkRange(170, 210);
-      expect(range.startIx).to.eql(1, 'startIx');
-      expect(range.endIx).to.eql(1, 'endIx');
-    });
-
-    it('should find a range when offset is left adjacent to a chunk', () => {
-      const range = chunkedFileData._getChunkRange(170, 199);
-      expect(range.startIx).to.eql(1, 'startIx');
-      expect(range.endIx).to.eql(1, 'endIx');
-    });
-
-    it('should find a range when offset is right adjacent to a chunk', () => {
-      const range = chunkedFileData._getChunkRange(250, 270);
-      expect(range.startIx).to.eql(1, 'startIx');
-      expect(range.endIx).to.eql(1, 'endIx');
-    });
-
-    it('should find no range when offset starts one byte after a chunk', () => {
-      const range = chunkedFileData._getChunkRange(251, 270);
-      expect(range.startIx).to.eql(NOT_FOUND, 'startIx');
-      expect(range.endIx).to.eql(NOT_FOUND, 'endIx');
-      expect(range.insertIx).to.eql(2, 'insertIx');
-    });
-
-    it('should find no range when offset ends one byte before a chunk', () => {
-      const range = chunkedFileData._getChunkRange(170, 198);
-      expect(range.startIx).to.eql(NOT_FOUND, 'startIx');
-      expect(range.endIx).to.eql(NOT_FOUND, 'endIx');
-      expect(range.insertIx).to.eql(1, 'insertIx');
-    });
-
-    it('should include a chunk right adjacent to the end of the offset range', () => {
-      const range = chunkedFileData._getChunkRange(240, 299);
-      expect(range.startIx).to.eql(1, 'startIx');
-      expect(range.endIx).to.eql(2, 'endIx');
+      const offsets = chunkedFileData._fileData.map(chunk => chunk.offset);
+      expect(offsets).to.eql([...offsets].sort((a, b) => a - b));
+      expect(getByteAt(chunkedFileData, 16)).to.eql(16);
+      expect(getByteAt(chunkedFileData, 399)).to.eql(399 % 256);
     });
   });
 
