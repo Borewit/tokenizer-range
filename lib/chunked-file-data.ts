@@ -53,18 +53,24 @@ export class ChunkedFileData {
    * @return True if every byte in the range is stored
    */
   public hasDataRange(offsetStart: number, offsetEnd: number): boolean {
+    return this.firstMissingPosition(offsetStart, offsetEnd) > offsetEnd;
+  }
+
+  /**
+   * @param offsetStart - First byte position
+   * @param offsetEnd - Last byte position (inclusive)
+   * @return Position of the first byte in the range which is not stored, or `offsetEnd + 1` if every byte is stored
+   */
+  public firstMissingPosition(offsetStart: number, offsetEnd: number): number {
     let position = offsetStart;
-    for (let i = this._firstChunkEndingAfter(offsetStart); i < this._fileData.length; i++) {
+    for (let i = this._firstChunkEndingAfter(offsetStart); i < this._fileData.length && position <= offsetEnd; i++) {
       const chunk = this._fileData[i];
       if (chunk.offset > position) {
-        return false;
+        return position;
       }
       position = chunk.offset + chunk.data.byteLength;
-      if (position > offsetEnd) {
-        return true;
-      }
     }
-    return false;
+    return Math.min(position, offsetEnd + 1);
   }
 
   /**

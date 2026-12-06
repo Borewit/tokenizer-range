@@ -26,6 +26,7 @@ interface PublicChunkedFileData {
   _fileData: IChunk[];
   addData(offset: number, data: Uint8Array): void;
   hasDataRange(offsetStart: number, offsetEnd: number): boolean;
+  firstMissingPosition(offsetStart: number, offsetEnd: number): number;
   readToBuffer(buffer: Uint8Array, offset: number, position: number, length: number): number;
 }
 
@@ -287,6 +288,28 @@ describe('class ChunkedFileData', () => {
       expect(offsets).to.eql([...offsets].sort((a, b) => a - b));
       expect(getByteAt(chunkedFileData, 16)).to.eql(16);
       expect(getByteAt(chunkedFileData, 399)).to.eql(399 % 256);
+    });
+  });
+
+  describe('firstMissingPosition', () => {
+    beforeEach(() => {
+      chunkedFileData.addData(100, someData.slice(100, 150));
+      chunkedFileData.addData(150, someData.slice(150, 200));
+      chunkedFileData.addData(300, someData.slice(300, 350));
+    });
+
+    it('should return the start when it is not stored', () => {
+      expect(chunkedFileData.firstMissingPosition(50, 120)).to.eql(50);
+      expect(chunkedFileData.firstMissingPosition(250, 320)).to.eql(250);
+    });
+
+    it('should skip stored bytes across adjacent chunks', () => {
+      expect(chunkedFileData.firstMissingPosition(120, 260)).to.eql(200);
+    });
+
+    it('should return the end plus one when every byte is stored', () => {
+      expect(chunkedFileData.firstMissingPosition(110, 199)).to.eql(200);
+      expect(chunkedFileData.firstMissingPosition(300, 349)).to.eql(350);
     });
   });
 

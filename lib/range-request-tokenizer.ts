@@ -135,13 +135,15 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
       throw new Error('End-Of-File');
     }
 
-    debug(`adjusted range ${range[0]}..${range[1]}`);
-    if (this._fileData.hasDataRange(range[0], range[1])) {
+    // Request only from the first byte not cached
+    const requestedStart = this._fileData.firstMissingPosition(range[0], range[1]);
+    const requestedEnd = range[1];
+    if (requestedStart > requestedEnd) {
       debug('Read from cache');
       return;
     }
-
-    const [requestedStart, requestedEnd] = range;
+    range = [requestedStart, requestedEnd];
+    debug(`missing range ${range[0]}..${range[1]}`);
 
     // Always download in multiples of CHUNK_SIZE. If we're going to make a
     // request might as well get a chunk that makes sense. The big cost is
