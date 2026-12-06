@@ -367,16 +367,16 @@ describe('range-request-client', () => {
       }
     });
 
-    it('Rejects a partial response even when cached bytes fill the gap', async () => {
+    it('Rejects a response skipping the first byte not cached', async () => {
       const getResponse = vi
         .fn<IRangeRequestClient['getResponse']>()
         .mockResolvedValueOnce(response(fileData.slice(0, 6), 'bytes 0-5/16'))
-        .mockResolvedValueOnce(response(fileData.slice(6, 10), 'bytes 6-9/16'));
+        .mockResolvedValueOnce(response(fileData.slice(7, 11), 'bytes 7-10/16'));
       const tokenizer = await tokenizerFor(getResponse);
       try {
         const buffer = new Uint8Array(4);
         expect(await tokenizer.peekBuffer(buffer, { position: 0 })).toBe(4);
-        await expect(tokenizer.peekBuffer(buffer, { position: 4 })).rejects.toThrow(/did not provide bytes 4-7/);
+        await expect(tokenizer.peekBuffer(buffer, { position: 4 })).rejects.toThrow(/did not provide bytes 6-7/);
         expect(getResponse).toHaveBeenCalledTimes(2);
       } finally {
         await tokenizer.close();
@@ -404,6 +404,64 @@ describe('range-request-client', () => {
         await tokenizer.peekBuffer(buffer, { position: 0 });
         expect(await tokenizer.peekBuffer(buffer, { position: 5 })).toBe(4);
         expect(buffer).toEqual(fileData.slice(5, 9));
+      } finally {
+        await tokenizer.close();
+      }
+    });
+  });
+
+  describe('partly cached ranges', () => {
+    const fileData = Uint8Array.from({ length: 64 }, (_, i) => i + 1);
+
+    async function tokenizerWithRequests() {
+      const requests: RangeTuple[] = [];
+      const tokenizer = await rangeRequestTokenizer.tokenizer(
+        {
+          getHeadInfo: async () => ({ size: fileData.length, acceptPartialRequests: true }),
+          getResponse: async (_method, range) => {
+            const [start, end] = range as RangeTuple;
+            requests.push([start, end]);
+            return {
+              size: fileData.length,
+              acceptPartialRequests: true,
+              contentRange: rangeRequestTokenizer.parseContentRange(`bytes ${start}-${end}/${fileData.length}`),
+              arrayBuffer: async () => fileData.slice(start, end + 1)
+            };
+          },
+          abort: vi.fn()
+        },
+        { minimumChunkSize: 8 }
+      );
+      return { tokenizer, requests };
+    }
+
+    it('Requests only the bytes after the cached start of a read', async () => {
+      const { tokenizer, requests } = await tokenizerWithRequests();
+      try {
+        await tokenizer.peekBuffer(new Uint8Array(16), { position: 0 });
+        const buffer = new Uint8Array(16);
+        await tokenizer.peekBuffer(buffer, { position: 8 });
+
+        expect(requests).toEqual([
+          [0, 15],
+          [16, 23]
+        ]);
+        expect(buffer).toEqual(fileData.subarray(8, 24));
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Requires the response to cover the first missing byte', async () => {
+      const { tokenizer, requests } = await tokenizerWithRequests();
+      try {
+        await tokenizer.peekBuffer(new Uint8Array(8), { position: 0 });
+        await tokenizer.peekBuffer(new Uint8Array(12), { position: 4 });
+
+        expect(requests).toEqual([
+          [0, 7],
+          [8, 15]
+        ]);
       } finally {
         await tokenizer.close();
       }
