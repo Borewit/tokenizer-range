@@ -40,6 +40,7 @@ export interface IHeadRequestInfo extends IRandomAccessFileInfo {
 }
 
 export interface IRangeRequestResponse extends IHeadRequestInfo {
+  /** Byte range of the body; without it, a ranged read accepts only a body with the whole file. */
   contentRange?: IContentRangeType;
 
   /** Read the response body and release its resources. */

@@ -25,6 +25,7 @@ export class FsRangeRequestClient implements IRangeRequestClient {
     return {
       size: stat.size,
       mimeType: this.getContentType() ?? undefined,
+      contentRange: { firstBytePosition: range[0], lastBytePosition: range[1], instanceLength: stat.size },
       arrayBuffer: () => this.getData(range),
       acceptPartialRequests: true,
       path: this.fixturePath
