@@ -58,11 +58,11 @@
     "fix": "yarn run lint:ts:fix",
     "test": "vitest run",
     "test-coverage": "vitest run --coverage",
-    "update-biome": "yarn add -D --exact @biomejs/biome && npx @biomejs/biome migrate --write",
+    "update:biome": "yarn add -D --exact @biomejs/biome && npx @biomejs/biome migrate --write",
     "deps:refresh": "yarn up -R '**' && yarn dedupe"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.3",
+    "@biomejs/biome": "2.6.10",
     "@types/debug": "^4.1.12",
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "5.1.2",
