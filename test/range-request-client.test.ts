@@ -316,7 +316,7 @@ describe('range-request-client', () => {
     it('Rejects a truncated response instead of returning unfilled bytes', async () => {
       const tokenizer = await tokenizerFor(async (_method, range) => {
         const [start] = range as RangeTuple;
-        return response(fileData.slice(start, start + 2));
+        return response(fileData.slice(start, start + 2), `bytes ${start}-${start + 1}/16`);
       });
       try {
         const buffer = new Uint8Array(4);
@@ -348,6 +348,35 @@ describe('range-request-client', () => {
         expect(await tokenizer.peekBuffer(buffer, { position: 0 })).toBe(4);
         expect(buffer).toEqual(fileData.slice(0, 4));
         expect(getResponse).toHaveBeenCalledTimes(1);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Caches the whole file when a response without Content-Range contains it', async () => {
+      const getResponse = vi.fn(async () => response(fileData.slice()));
+      const tokenizer = await tokenizerFor(getResponse);
+      try {
+        const buffer = new Uint8Array(4);
+        expect(await tokenizer.peekBuffer(buffer, { position: 8 })).toBe(4);
+        expect(buffer).toEqual(fileData.slice(8, 12));
+        expect(await tokenizer.peekBuffer(buffer, { position: 0 })).toBe(4);
+        expect(buffer).toEqual(fileData.slice(0, 4));
+        expect(getResponse).toHaveBeenCalledTimes(1);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Rejects a partial response without Content-Range instead of assuming its offset', async () => {
+      const tokenizer = await tokenizerFor(async (_method, range) => {
+        const [start, end] = range as RangeTuple;
+        return response(fileData.slice(0, end - start + 1));
+      });
+      try {
+        await expect(tokenizer.peekBuffer(new Uint8Array(4), { position: 8 })).rejects.toThrow(
+          'Range response without Content-Range must contain the whole file (16 bytes), got 4 bytes'
+        );
       } finally {
         await tokenizer.close();
       }

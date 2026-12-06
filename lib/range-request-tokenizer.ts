@@ -158,7 +158,7 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
 
     const response = await this.rangeRequestClient.getResponse('GET', range);
     const data = await response.arrayBuffer();
-    const responseStart = resolveResponseOffset(response.contentRange, range[0], data);
+    const responseStart = resolveResponseOffset(response.contentRange, this.fileInfo.size as number, data);
     // Validate before caching, so an incomplete response neither relies on nor pollutes cached bytes
     if (responseStart > requestedStart || responseStart + data.byteLength - 1 < requestedEnd) {
       throw new Error(`Range response did not provide bytes ${requestedStart}-${requestedEnd}`);
@@ -170,19 +170,24 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
 /**
  * Resolve the file offset of a range response body.
  * @param contentRange - Parsed Content-Range of the response, if provided
- * @param requestedStart - First byte position requested
+ * @param fileSize - File size, the length of a body without Content-Range
  * @param data - Response body
  * @returns File offset of the first byte of `data`
  */
 function resolveResponseOffset(
   contentRange: IContentRangeType | undefined,
-  requestedStart: number,
+  fileSize: number,
   data: Uint8Array
 ): number {
   const first = contentRange?.firstBytePosition;
   if (first === undefined) {
-    // Without a Content-Range, assume the body starts at the requested offset
-    return requestedStart;
+    // Without a Content-Range, only a body with the whole file has a known offset (a server ignoring Range)
+    if (data.byteLength !== fileSize) {
+      throw new Error(
+        `Range response without Content-Range must contain the whole file (${fileSize} bytes), got ${data.byteLength} bytes`
+      );
+    }
+    return 0;
   }
   const last = contentRange?.lastBytePosition;
   if (last !== undefined && last - first + 1 !== data.byteLength) {
