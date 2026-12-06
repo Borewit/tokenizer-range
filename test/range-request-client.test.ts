@@ -471,10 +471,7 @@ describe('range-request-client', () => {
         const buffer = new Uint8Array(16);
         await tokenizer.peekBuffer(buffer, { position: 8 });
 
-        expect(requests).toEqual([
-          [0, 15],
-          [16, 23]
-        ]);
+        expect(requests.map(([start]) => start)).toEqual([0, 16]);
         expect(buffer).toEqual(fileData.subarray(8, 24));
       } finally {
         await tokenizer.close();
@@ -487,10 +484,107 @@ describe('range-request-client', () => {
         await tokenizer.peekBuffer(new Uint8Array(8), { position: 0 });
         await tokenizer.peekBuffer(new Uint8Array(12), { position: 4 });
 
-        expect(requests).toEqual([
-          [0, 7],
-          [8, 15]
+        expect(requests.map(([start]) => start)).toEqual([0, 8]);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+  });
+
+  describe('request size', () => {
+    const MiB = 1024 * 1024;
+
+    async function tokenizerWithRequests(size: number, config?: IRangeRequestConfig) {
+      const requests: RangeTuple[] = [];
+      const tokenizer = await rangeRequestTokenizer.tokenizer(
+        {
+          getHeadInfo: async () => ({ size, acceptPartialRequests: true }),
+          getResponse: async (_method, range) => {
+            const [start, end] = range as RangeTuple;
+            requests.push([start, end]);
+            return {
+              size,
+              acceptPartialRequests: true,
+              contentRange: rangeRequestTokenizer.parseContentRange(`bytes ${start}-${end}/${size}`),
+              arrayBuffer: async () => new Uint8Array(end - start + 1)
+            };
+          },
+          abort: vi.fn()
+        },
+        config
+      );
+      return { tokenizer, requests };
+    }
+
+    const lengths = (requests: RangeTuple[]) => requests.map(([start, end]) => end - start + 1);
+
+    it('Doubles the request size while reading sequentially, up to 1 MiB', async () => {
+      const { tokenizer, requests } = await tokenizerWithRequests(8 * MiB);
+      try {
+        const buffer = new Uint8Array(4);
+        for (let position = 0; position < 4 * MiB; position += 4) {
+          await tokenizer.readBuffer(buffer);
+        }
+        expect(lengths(requests).slice(0, 12)).toEqual([
+          1024,
+          2048,
+          4096,
+          8192,
+          16384,
+          32768,
+          65536,
+          131072,
+          262144,
+          524288,
+          MiB,
+          MiB
         ]);
+        expect(requests.length).toBeLessThan(16);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Grows from the size actually requested when a read exceeds the request size', async () => {
+      const { tokenizer, requests } = await tokenizerWithRequests(8 * MiB);
+      try {
+        await tokenizer.peekBuffer(new Uint8Array(64 * 1024), { position: 0 });
+        await tokenizer.peekBuffer(new Uint8Array(4), { position: 64 * 1024 });
+
+        expect(lengths(requests)).toEqual([64 * 1024, 128 * 1024]);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Resets the request size after a read elsewhere in the file', async () => {
+      const { tokenizer, requests } = await tokenizerWithRequests(8 * MiB);
+      try {
+        const buffer = new Uint8Array(1024);
+        await tokenizer.peekBuffer(buffer, { position: 0 });
+        await tokenizer.peekBuffer(buffer, { position: 1024 });
+        await tokenizer.peekBuffer(buffer, { position: 4 * MiB });
+        await tokenizer.peekBuffer(buffer, { position: 4 * MiB + 1024 });
+
+        expect(requests).toEqual([
+          [0, 1023],
+          [1024, 3071],
+          [4 * MiB, 4 * MiB + 1023],
+          [4 * MiB + 1024, 4 * MiB + 3071]
+        ]);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Does not cap the request size below minimumChunkSize', async () => {
+      const { tokenizer, requests } = await tokenizerWithRequests(8 * MiB, { minimumChunkSize: 2 * MiB });
+      try {
+        const buffer = new Uint8Array(4);
+        await tokenizer.peekBuffer(buffer, { position: 0 });
+        await tokenizer.peekBuffer(buffer, { position: 2 * MiB });
+
+        expect(lengths(requests)).toEqual([2 * MiB, 2 * MiB]);
       } finally {
         await tokenizer.close();
       }

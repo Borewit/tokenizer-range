@@ -25,8 +25,16 @@ interface IRangeRequestTokenizerOptions extends Pick<IRangeRequestConfig, 'abort
  * Inspired by "XHR Reader"  written by António Afonso
  * https://github.com/aadsm/jsmediatags/blob/master/src/XhrFileReader.js
  */
+/**
+ * Upper bound for growing the request size on sequential reads, unless `minimumChunkSize` is larger
+ */
+const maxSequentialChunkSize = 1024 * 1024;
+
 export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomAccessTokenizer {
   private _fileData: ChunkedFileData;
+  // Position after the last fetched byte, and the size of the next request when reading on from there
+  private sequentialPosition = -1;
+  private sequentialChunkSize: number;
 
   public readonly fileInfo: IRandomAccessFileInfo;
 
@@ -43,6 +51,7 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
     });
     this.fileInfo = options.fileInfo;
     this._fileData = new ChunkedFileData();
+    this.sequentialChunkSize = options.minimumChunkSize;
   }
 
   setPosition(position: number): void {
@@ -149,7 +158,14 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
     // request might as well get a chunk that makes sense. The big cost is
     // establishing the connection so getting 10bytes or 1K doesn't really
     // make a difference.
-    range = roundRange(range, this.options.minimumChunkSize);
+    // Grow the request size while reading on from the previous request, to need fewer requests for a sequential scan
+    const chunkSize =
+      requestedStart === this.sequentialPosition
+        ? Math.min(2 * this.sequentialChunkSize, Math.max(maxSequentialChunkSize, this.options.minimumChunkSize))
+        : this.options.minimumChunkSize;
+    range = roundRange(range, chunkSize);
+    // A read larger than chunkSize sets the request size the next sequential request grows from
+    const requestSize = range[1] - range[0] + 1;
 
     // Upper range should not be greater than max file size
     range[1] = Math.min((this.fileInfo.size as number) - 1, range[1]);
@@ -164,6 +180,8 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
       throw new Error(`Range response did not provide bytes ${requestedStart}-${requestedEnd}`);
     }
     this._fileData.addData(responseStart, data);
+    this.sequentialPosition = responseStart + data.byteLength;
+    this.sequentialChunkSize = requestSize;
   }
 }
 
