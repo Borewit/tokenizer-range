@@ -105,7 +105,7 @@ export class RangeRequestFactory {
   }
 
   private async fetchFileInfoWithGetRequest(): Promise<IHeadRequestInfo> {
-    const range = roundRange([0, this.config.initialChunkSize], this.config.minimumChunkSize);
+    const range = roundRange([0, this.config.initialChunkSize - 1], this.config.minimumChunkSize);
 
     const response = await this.rangeRequestClient.getResponse('GET', range);
     debug(

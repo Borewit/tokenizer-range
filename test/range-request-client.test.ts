@@ -97,7 +97,7 @@ describe('range-request-client', () => {
       { initialChunkSize: 4, minimumChunkSize: 4 }
     );
     try {
-      expect(getResponse).toHaveBeenCalledWith('GET', [0, 4]);
+      expect(getResponse).toHaveBeenCalledWith('GET', [0, 3]);
       expect(arrayBuffer).toHaveBeenCalledTimes(1);
       expect(body.bodyUsed).toBe(true);
       expect(tokenizer.fileInfo.size).toBe(8);
@@ -189,7 +189,7 @@ describe('range-request-client', () => {
       { initialChunkSize: 4, minimumChunkSize: 4 }
     );
     try {
-      expect(getResponse).toHaveBeenCalledWith('GET', [0, 4]);
+      expect(getResponse).toHaveBeenCalledWith('GET', [0, 3]);
       expect(tokenizer.fileInfo.size).toBe(8);
       expect(tokenizer.fileInfo.mimeType).toBe('audio/mpeg');
     } finally {
@@ -753,6 +753,16 @@ describe('range-request-client', () => {
         rangeRequestTokenizer.tokenizer(client, { initialChunkSize, avoidHeadRequests: true })
       ).rejects.toThrow(RangeError);
       expect(getResponse).not.toHaveBeenCalled();
+    });
+
+    it('Probes exactly initialChunkSize bytes, 4 KiB by default', async () => {
+      const { client, getResponse } = createClient();
+      const tokenizer = await rangeRequestTokenizer.tokenizer(client, { avoidHeadRequests: true });
+      try {
+        expect(getResponse).toHaveBeenCalledWith('GET', [0, 4095]);
+      } finally {
+        await tokenizer.close();
+      }
     });
 
     it('Uses the default chunk sizes for options passed as undefined', async () => {
