@@ -1,17 +1,9 @@
 import initDebug from 'debug';
-import {
-  AbstractTokenizer,
-  type IRandomAccessFileInfo,
-  type IRandomAccessTokenizer,
-  type IReadChunkOptions
-} from 'strtok3';
+import { AbstractRandomAccessTokenizer, type INormalizedReadChunkOptions, type IRandomAccessFileInfo } from 'strtok3';
 import { ChunkedFileData } from './chunked-file-data.js';
 import type { IContentRangeType, IHeadRequestInfo, IRangeRequestClient, IRangeRequestConfig } from './types.js';
 
 const debug = initDebug('range-request-reader');
-
-/** Read options with defaults applied and validated by `normalizeOptions` */
-type INormalizedOptions = IReadChunkOptions & { position: number; length: number };
 
 interface IRangeRequestTokenizerOptions extends Pick<IRangeRequestConfig, 'abortSignal' | 'maxBufferSize' | 'onClose'> {
   fileInfo: IHeadRequestInfo;
@@ -30,7 +22,7 @@ interface IRangeRequestTokenizerOptions extends Pick<IRangeRequestConfig, 'abort
  */
 const maxSequentialChunkSize = 1024 * 1024;
 
-export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomAccessTokenizer {
+export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
   private _fileData: ChunkedFileData;
   // Position after the last fetched byte, and the size of the next request when reading on from there
   private sequentialPosition = -1;
@@ -54,43 +46,13 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
     this.sequentialChunkSize = options.minimumChunkSize;
   }
 
-  setPosition(position: number): void {
-    this.validateLength(position, 'position');
-    this.position = position;
-  }
-
   /**
-   * Read portion from stream
-   * @param uint8array - Target `Uint8Array`
-   * @param options - Additional read options
-   * @returns Promise with number of bytes read
+   * Copy bytes from the cache, after requesting those not cached
+   * @param target - Target `Uint8Array` to fill from index 0
+   * @param options - Validated position, length and partial-read behavior
+   * @returns Number of bytes copied
    */
-  public async readBuffer(uint8array: Uint8Array, options?: IReadChunkOptions): Promise<number> {
-    const normalized = this.normalizeOptions(uint8array, options);
-    const length = await this.peekNormalized(uint8array, normalized);
-    // Move the cursor only after a successful read
-    this.position = normalized.position + length;
-    return length;
-  }
-
-  /**
-   * Peek (read ahead) buffer from tokenizer
-   * @param uint8array - Target `Uint8Array` to fill with data peek from the tokenizer-stream
-   * @param options - Additional read options
-   * @returns Promise with number of bytes read
-   */
-  public async peekBuffer(uint8array: Uint8Array, options?: IReadChunkOptions): Promise<number> {
-    return this.peekNormalized(uint8array, this.normalizeOptions(uint8array, options));
-  }
-
-  /**
-   * Peek with validated options
-   * @param uint8array - Target `Uint8Array` to fill with data peek from the tokenizer-stream
-   * @param options - Options validated by `normalizeOptions`
-   * @returns Promise with number of bytes read
-   */
-  private async peekNormalized(uint8array: Uint8Array, options: INormalizedOptions): Promise<number> {
-    const offset = 0;
+  protected async readAt(target: Uint8Array, options: INormalizedReadChunkOptions): Promise<number> {
     // After abort, reject with the abort reason, also for cached ranges
     this.options.abortSignal?.throwIfAborted();
     const { position, length: requested, mayBeLess } = options;
@@ -125,16 +87,12 @@ export class RangeRequestTokenizer extends AbstractTokenizer implements IRandomA
       throw error;
     }
     // loadRange guarantees the requested bytes are cached
-    return this._fileData.readToBuffer(uint8array, offset, position, length);
+    return this._fileData.readToBuffer(target, 0, position, length);
   }
 
   public async abort(): Promise<void> {
     await super.abort();
     this.rangeRequestClient.abort();
-  }
-
-  supportsRandomAccess(): boolean {
-    return true;
   }
 
   private async loadRange(range: [number, number]): Promise<void> {
