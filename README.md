@@ -7,9 +7,9 @@
 
 # @tokenizer/range
 
-Adapter to designed to convert [strtok3 _tokenizer_](https://github.com/Borewit/strtok3#tokenizer) to [RFC-7233](https://tools.ietf.org/html/rfc7233#section-2.3) [range requests](https://developer.mozilla.org/en-US/docs/Web/HTTP/Range_requests).
+Adapter which provides a [strtok3 _tokenizer_](https://github.com/Borewit/strtok3#tokenizer) on top of [RFC-7233](https://tools.ietf.org/html/rfc7233#section-2.3) [range requests](https://developer.mozilla.org/en-US/docs/Web/HTTP/Range_requests).
 
-It is an **abstract** module which implements the range request mechanism which can be used by different implementations, like:
+It is an **abstract** module which implements the range request mechanism, to be used by different implementations, like:
 * [@tokenizer/http](https://github.com/Borewit/tokenizer-http): An HTTP(S) client
 * [@tokenizer/s3](https://github.com/Borewit/tokenizer-s3): An Amazon S3 client
 
@@ -21,20 +21,6 @@ Development installs and builds use Node.js 24 and the Yarn version pinned in `p
 Run `corepack enable yarn`, `yarn install --immutable`, then `yarn build` before `yarn test` or `yarn test-coverage`.
 Vitest runs the compiled JavaScript on Node.js 22.12+, 24, and 26 in CI.
 Coverage is collected in a separate Node.js 24 job and uploaded to Codecov.
-
-<div align="center">
-  <h2>Sponsors</h2>
-  <br />
-  <a href="https://coderabbit.link/borewit">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="image/coderabbit-dark.svg" />
-      <source media="(prefers-color-scheme: light)" srcset="image/coderabbit-light.svg" />
-      <img src="image/coderabbit-light.svg" alt="CodeRabbit" width="360" />
-    </picture>
-  </a>
-  <br />
-  <p>Code reviews powered by CodeRabbit</p>
-</div>
 
 ## Installation
 
@@ -50,26 +36,82 @@ yarn add @tokenizer/range
 
 ## Usage
 
+Pass an [`IRangeRequestClient`](#range-request-client) from your HTTP or cloud storage adapter.
+To read from a URL or from Amazon S3, use [@tokenizer/http](https://github.com/Borewit/tokenizer-http) or [@tokenizer/s3](https://github.com/Borewit/tokenizer-s3), which provide the client.
+
 ```js
-(async () => {
-  const config = {
-    avoidHeadRequests: false
-  };
+import { tokenizer } from '@tokenizer/range';
 
-  let rangeRequestClient; // HTTP implementation, or HTTP cloud access adaptor
-
-  const tokenizer = await rangeRequestTokenizer.tokenizer(rangeRequestClient, config);
-})();
+async function readPrefix(rangeRequestClient) {
+  const reader = await tokenizer(rangeRequestClient);
+  try {
+    const prefix = new Uint8Array(16);
+    const bytesRead = await reader.readBuffer(prefix, { mayBeLess: true });
+    return prefix.subarray(0, bytesRead);
+  } finally {
+    await reader.close();
+  }
+}
 ```
 
-The configuration also accepts the strtok3 tokenizer options `maxBufferSize` and `onClose`.
-Fetched ranges are kept in memory for the lifetime of the tokenizer; `maxBufferSize` does not limit this cache.
+The result is a random-access tokenizer: change the read position with `setPosition()`, or pass a `position` when reading.
+A read beyond the end of the file rejects with the `EndOfStreamError` of strtok3, unless `mayBeLess` is set.
+
+### Options
+
+Pass options as second argument: `tokenizer(rangeRequestClient, options)`.
+
+| Option              | Type                  | Default    | Description |
+| ------------------- | --------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `avoidHeadRequests` | `boolean`             | `false`    | Determine the file size with a range request instead of a HEAD request. |
+| `initialChunkSize`  | `number`              | `4096`     | Number of bytes requested to determine the file size without a HEAD request, at least `minimumChunkSize`. |
+| `minimumChunkSize`  | `number`              | `1024`     | Minimum number of bytes to request at once. The request size grows up to 1 MiB while reading sequentially. |
+| `abortSignal`       | `AbortSignal`         |            | Cancels the tokenizer, see [cancellation and timeouts](#cancellation-and-timeouts). |
+| `maxBufferSize`     | `number`              | `Infinity` | Maximum length of a token read with `readToken()` or `peekToken()`. Does not limit buffers you provide, nor the fetched ranges. |
+| `onClose`           | `() => Promise<void>` |            | Called once by `close()`, after the range client is aborted. |
+
+Fetched ranges are kept in memory for the lifetime of the tokenizer.
 
 ### Overlapping reads
 
 `peekBuffer()` and `peekToken()` calls with an explicit position may overlap each other, to read separate parts of a file in parallel.
 A peek waits for a pending request which covers its first missing byte, instead of requesting it again.
 The range client must support concurrent `getResponse()` calls.
+
+### Prefetching
+
+Wrap the tokenizer in the [`ReadAheadTokenizer`](https://github.com/Borewit/strtok3#readaheadtokenizer-class) of strtok3 10.9 or later to request parts of the file before they are read.
+This saves round trips, for example when a parser needs both the start and the end of a file:
+
+```js
+import { tokenizer } from '@tokenizer/range';
+import { ReadAheadTokenizer } from 'strtok3';
+
+async function readHeadAndTail(rangeRequestClient) {
+  const source = await tokenizer(rangeRequestClient);
+  const reader = new ReadAheadTokenizer(source, {
+    windowSize: 1024,
+    onClose: () => source.close()
+  });
+  try {
+    const { size } = reader.fileInfo;
+    // Requested in parallel
+    reader.prefetch(0, 4096);
+    reader.prefetch(Math.max(0, size - 128), 128);
+
+    const head = new Uint8Array(16);
+    const tail = new Uint8Array(Math.min(128, size));
+    const bytesRead = await reader.readBuffer(head, { mayBeLess: true });
+    await reader.readBuffer(tail, { position: size - tail.length });
+    return { head: head.subarray(0, bytesRead), tail };
+  } finally {
+    await reader.close();
+  }
+}
+```
+
+Set `windowSize` to the `minimumChunkSize` of the range tokenizer, 1024 by default.
+With the larger default of `ReadAheadTokenizer`, each read elsewhere in the file downloads 16 KiB.
 
 ### Cancellation and timeouts
 
@@ -78,7 +120,7 @@ When the signal fires, the range client's `abort()` is called; what that cancels
 Reads started or failing after that reject with the abort reason.
 
 ```js
-const tokenizer = await rangeRequestTokenizer.tokenizer(rangeRequestClient, {
+const reader = await tokenizer(rangeRequestClient, {
   abortSignal: AbortSignal.timeout(10_000)
 });
 ```
@@ -108,6 +150,11 @@ export interface IRangeRequestClient {
    * @return Range request response
    */
   getResponse(method: string, range?: [number, number]): Promise<IRangeRequestResponse>;
+
+  /**
+   * Abort pending asynchronous operations
+   */
+  abort(): void;
 }
 ```
 
@@ -116,6 +163,20 @@ For further details of the interface see: [lib/types.ts](lib/types.ts)
 Example implementations of the `IRangeRequestClient` interface:
 * [@tokenizer/s3](https://github.com/Borewit/tokenizer-s3/blob/master/lib/s3-request.ts)
 * [@tokenizer/http](https://github.com/Borewit/tokenizer-http/blob/master/lib/http-client.ts)
+
+<div align="center">
+  <h2>Sponsors</h2>
+  <br />
+  <a href="https://coderabbit.link/borewit">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="image/coderabbit-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="image/coderabbit-light.svg" />
+      <img src="image/coderabbit-light.svg" alt="CodeRabbit" width="360" />
+    </picture>
+  </a>
+  <br />
+  <p>Code reviews powered by CodeRabbit</p>
+</div>
 
 ## Licence
 
