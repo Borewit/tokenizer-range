@@ -65,6 +65,12 @@ yarn add @tokenizer/range
 The configuration also accepts the strtok3 tokenizer options `maxBufferSize` and `onClose`.
 Fetched ranges are kept in memory for the lifetime of the tokenizer; `maxBufferSize` does not limit this cache.
 
+### Overlapping reads
+
+`peekBuffer()` and `peekToken()` calls with an explicit position may overlap each other, to read separate parts of a file in parallel.
+A peek waits for a pending request which covers its first missing byte, instead of requesting it again.
+The range client must support concurrent `getResponse()` calls.
+
 ### Cancellation and timeouts
 
 Pass an `AbortSignal` as `abortSignal` to cancel the tokenizer.

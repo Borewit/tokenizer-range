@@ -1,5 +1,6 @@
 import initDebug from 'debug';
 import {
+  AbortError,
   AbstractRandomAccessTokenizer,
   EndOfStreamError,
   type INormalizedReadChunkOptions,
@@ -13,6 +14,15 @@ const debug = initDebug('range-request-reader');
 interface IRangeRequestTokenizerOptions extends Pick<IRangeRequestConfig, 'abortSignal' | 'maxBufferSize' | 'onClose'> {
   fileInfo: IHeadRequestInfo;
   minimumChunkSize: number;
+}
+
+interface IPendingRequest {
+  /** First and last byte requested */
+  range: [number, number];
+  /** Settles after the response is cached, or the request failed */
+  done: Promise<void>;
+  /** The tokenizer was aborted while the request was pending */
+  aborted: boolean;
 }
 
 /**
@@ -32,6 +42,7 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
   // Position after the last fetched byte, and the size of the next request when reading on from there
   private sequentialPosition = -1;
   private sequentialChunkSize: number;
+  private readonly pendingRequests = new Set<IPendingRequest>();
 
   public readonly fileInfo: IRandomAccessFileInfo;
 
@@ -89,6 +100,9 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
   }
 
   public async abort(): Promise<void> {
+    for (const pending of this.pendingRequests) {
+      pending.aborted = true;
+    }
     await super.abort();
     this.rangeRequestClient.abort();
   }
@@ -100,14 +114,50 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
       throw new Error('End-Of-File');
     }
 
-    // Request only from the first byte not cached
-    const requestedStart = this._fileData.firstMissingPosition(range[0], range[1]);
-    const requestedEnd = range[1];
-    if (requestedStart > requestedEnd) {
-      debug('Read from cache');
-      return;
+    for (;;) {
+      // Request only from the first byte not cached
+      const requestedStart = this._fileData.firstMissingPosition(range[0], range[1]);
+      if (requestedStart > range[1]) {
+        debug('Read from cache');
+        return;
+      }
+      const pending = this.findPendingRequest(requestedStart);
+      if (!pending) {
+        return this.requestRange(requestedStart, range[1]);
+      }
+      // Another read is already requesting these bytes
+      debug(`wait for pending range ${pending.range[0]}..${pending.range[1]}`);
+      let failure: unknown;
+      try {
+        await pending.done;
+      } catch (error) {
+        // The read which sent the request reports its failure, this read sends its own request unless aborted
+        failure = error;
+      }
+      this.options.abortSignal?.throwIfAborted();
+      if (pending.aborted) {
+        // The request may have succeeded nonetheless
+        throw failure ?? new AbortError();
+      }
     }
-    range = [requestedStart, requestedEnd];
+  }
+
+  private findPendingRequest(position: number): IPendingRequest | undefined {
+    for (const pending of this.pendingRequests) {
+      if (position >= pending.range[0] && position <= pending.range[1]) {
+        return pending;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Request and cache a range, which other reads can wait for
+   * @param requestedStart - First byte required
+   * @param requestedEnd - Last byte required; more bytes are requested up to the chunk size
+   */
+  private async requestRange(requestedStart: number, requestedEnd: number): Promise<void> {
+    let range: [number, number] = [requestedStart, requestedEnd];
     debug(`missing range ${range[0]}..${range[1]}`);
 
     // Always download in multiples of CHUNK_SIZE. If we're going to make a
@@ -128,6 +178,25 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
 
     debug(`blocked range: ${range[0]}..${range[1]}`);
 
+    const pending: IPendingRequest = {
+      range,
+      done: this.fetchRange(range, requestedStart, requestedEnd, requestSize),
+      aborted: false
+    };
+    this.pendingRequests.add(pending);
+    try {
+      await pending.done;
+    } finally {
+      this.pendingRequests.delete(pending);
+    }
+  }
+
+  private async fetchRange(
+    range: [number, number],
+    requestedStart: number,
+    requestedEnd: number,
+    requestSize: number
+  ): Promise<void> {
     const response = await this.rangeRequestClient.getResponse('GET', range);
     const data = await response.arrayBuffer();
     const responseStart = resolveResponseOffset(response.contentRange, this.fileInfo.size as number, data);
