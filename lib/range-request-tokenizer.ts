@@ -26,17 +26,17 @@ interface IPendingRequest {
 }
 
 /**
+ * Upper bound for growing the request size on sequential reads, unless `minimumChunkSize` is larger
+ */
+const maxSequentialChunkSize = 1024 * 1024;
+
+/**
  * RangeRequestTokenizer is tokenizer which is an adapter for range-request clients.
  * Typically, HTTP clients implementing the HTTP Range Requests (https://tools.ietf.org/html/rfc7233)
  *
  * Inspired by "XHR Reader"  written by António Afonso
  * https://github.com/aadsm/jsmediatags/blob/master/src/XhrFileReader.js
  */
-/**
- * Upper bound for growing the request size on sequential reads, unless `minimumChunkSize` is larger
- */
-const maxSequentialChunkSize = 1024 * 1024;
-
 export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
   private _fileData: ChunkedFileData;
   // Position after the last fetched byte, and the size of the next request when reading on from there
