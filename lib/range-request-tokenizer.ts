@@ -1,5 +1,10 @@
 import initDebug from 'debug';
-import { AbstractRandomAccessTokenizer, type INormalizedReadChunkOptions, type IRandomAccessFileInfo } from 'strtok3';
+import {
+  AbstractRandomAccessTokenizer,
+  EndOfStreamError,
+  type INormalizedReadChunkOptions,
+  type IRandomAccessFileInfo
+} from 'strtok3';
 import { ChunkedFileData } from './chunked-file-data.js';
 import type { IContentRangeType, IHeadRequestInfo, IRangeRequestClient, IRangeRequestConfig } from './types.js';
 
@@ -51,6 +56,7 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
    * @param target - Target `Uint8Array` to fill from index 0
    * @param options - Validated position, length and partial-read behavior
    * @returns Number of bytes copied
+   * @throws EndOfStreamError if the range exceeds the file and `mayBeLess` is not set
    */
   protected async readAt(target: Uint8Array, options: INormalizedReadChunkOptions): Promise<number> {
     // After abort, reject with the abort reason, also for cached ranges
@@ -58,23 +64,15 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
     const { position, length: requested, mayBeLess } = options;
     const size = this.fileInfo.size;
 
-    if (requested === 0) {
+    const available = Math.max(0, size - position);
+    if (!mayBeLess && requested > available) {
+      debug(`read of ${requested} bytes at position ${position} exceeds EOF ${size}`);
+      throw new EndOfStreamError();
+    }
+
+    const length = Math.min(requested, available);
+    if (length === 0) {
       return 0;
-    }
-
-    const available = size - position;
-
-    // Past EOF
-    if (available <= 0) {
-      if (mayBeLess) {
-        return 0;
-      }
-      throw new RangeError(`peekBuffer position ${position} is beyond EOF ${size}`);
-    }
-
-    const length = mayBeLess ? Math.min(requested, available) : requested;
-    if (!mayBeLess && length > available) {
-      throw new RangeError(`peekBuffer length ${length} exceeds remaining ${available} at position ${position}`);
     }
 
     const lastPos = position + length - 1;
