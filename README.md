@@ -36,8 +36,10 @@ yarn add @tokenizer/range
 
 ## Usage
 
-Pass an [`IRangeRequestClient`](#range-request-client) from your HTTP or cloud storage adapter.
-To read from a URL or from Amazon S3, use [@tokenizer/http](https://github.com/Borewit/tokenizer-http) or [@tokenizer/s3](https://github.com/Borewit/tokenizer-s3), which provide the client.
+To read from a URL or from Amazon S3, use [@tokenizer/http](https://github.com/Borewit/tokenizer-http) or [@tokenizer/s3](https://github.com/Borewit/tokenizer-s3), which create the tokenizer for you.
+
+For another source, pass your own [`IRangeRequestClient`](#range-request-client).
+The client must report the size of the file; a file of unknown size is not supported.
 
 ```js
 import { tokenizer } from '@tokenizer/range';
