@@ -3,7 +3,13 @@ import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseFromTokenizer } from 'music-metadata';
-import { BufferSizeError, createTokenizerView, isRandomAccessTokenizer, TokenizerBoundaryError } from 'strtok3';
+import {
+  BufferSizeError,
+  createTokenizerView,
+  EndOfStreamError,
+  isRandomAccessTokenizer,
+  TokenizerBoundaryError
+} from 'strtok3';
 import { assert, describe, expect, it, vi } from 'vitest';
 
 import * as rangeRequestTokenizer from '../lib/index.js';
@@ -1025,13 +1031,37 @@ describe('range-request-client', () => {
 
     try {
       expect(await tokenizer.peekBuffer(buffer, { length: 0 })).toBe(0);
-      await expect(tokenizer.peekBuffer(buffer, { position: size })).rejects.toThrow(/beyond EOF/);
-      await expect(tokenizer.peekBuffer(buffer, { position: size - 1, length: 2 })).rejects.toThrow(
-        /exceeds remaining/
-      );
+      await expect(tokenizer.peekBuffer(buffer, { position: size })).rejects.toThrow(EndOfStreamError);
+      await expect(tokenizer.peekBuffer(buffer, { position: size - 1, length: 2 })).rejects.toThrow(EndOfStreamError);
       expect(await tokenizer.peekBuffer(buffer, { position: size - 1, mayBeLess: true })).toBe(1);
       expect(await tokenizer.ignore(size + 1)).toBe(size);
       expect(tokenizer.position).toBe(size);
+    } finally {
+      await tokenizer.close();
+    }
+  });
+
+  it('Rejects an exact read beyond EOF with EndOfStreamError, without a request or moving the cursor', async () => {
+    const size = 16;
+    const token = { len: 2, get: (bytes: Uint8Array, offset: number) => (bytes[offset] << 8) | bytes[offset + 1] };
+    const getResponse = vi.fn();
+    const tokenizer = await rangeRequestTokenizer.tokenizer({
+      getHeadInfo: async () => ({ size, acceptPartialRequests: true }),
+      getResponse,
+      abort: vi.fn()
+    });
+    try {
+      for (const position of [size - 1, size, size + 10]) {
+        tokenizer.setPosition(position);
+        const buffer = new Uint8Array(2);
+        await expect(tokenizer.readBuffer(buffer)).rejects.toThrow(EndOfStreamError);
+        await expect(tokenizer.peekBuffer(buffer)).rejects.toThrow(EndOfStreamError);
+        await expect(tokenizer.readNumber(token)).rejects.toThrow(EndOfStreamError);
+        await expect(tokenizer.peekNumber(token)).rejects.toThrow(EndOfStreamError);
+        await expect(tokenizer.readToken(token)).rejects.toThrow(EndOfStreamError);
+        expect(tokenizer.position).toBe(position);
+      }
+      expect(getResponse).not.toHaveBeenCalled();
     } finally {
       await tokenizer.close();
     }
