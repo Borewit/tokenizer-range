@@ -82,21 +82,17 @@ jobs:
             exit 1
           }
 
-      - name: Push release tag
-        # The staged package's provenance names the release commit; publish it before staging.
-        env:
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: git push origin "refs/tags/$RELEASE_TAG"
-
       - name: Stage to npm with OIDC
         id: stage
         # Already built and tested above; do not run the redundant prepublishOnly build.
         run: npm stage publish --ignore-scripts --access public --provenance --registry=https://registry.npmjs.org
 
-      - name: Push release commit
+      - name: Push release commit and tag atomically
         id: push
-        # Fast-forward only; public npm availability still requires maintainer approval.
-        run: git push origin HEAD:refs/heads/master
+        # Staging succeeded; public npm availability still requires maintainer approval.
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: git push --atomic origin HEAD:refs/heads/master "refs/tags/$RELEASE_TAG"
 
       - name: Stage summary
         if: ${{ success() }}
@@ -107,28 +103,26 @@ jobs:
             echo 'Review and approve the package in [staged packages](https://www.npmjs.com/settings/borewit/staged-packages).'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Staging failure summary
-        # npm may have staged the package before the command failed, so the tag is kept.
-        if: ${{ failure() && steps.stage.outcome == 'failure' }}
+      - name: Failure summary
+        # A failed command does not tell whether npm staged the package, or whether the push arrived.
+        if: ${{ failure() && (steps.stage.outcome == 'failure' || steps.push.outcome == 'failure') }}
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
+          staged='[staged packages](https://www.npmjs.com/settings/borewit/staged-packages)'
           {
             echo '### npm staging failed'
             echo ''
-            echo "The release tag \`$RELEASE_TAG\` is kept, as the package may have been staged nonetheless."
-            echo "If it is listed in [staged packages](https://www.npmjs.com/settings/borewit/staged-packages), merge \`$RELEASE_TAG\` into master before approving it, or reject it there."
-            echo "Delete the tag before a new run only when no package is staged for it."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Recovery summary
-        if: ${{ failure() && steps.push.outcome == 'failure' }}
-        env:
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: |
-          {
-            echo '### npm staging: release commit not pushed'
-            echo ''
-            echo "The package is staged, but pushing the release commit to master failed, for example because master moved; the release commit is tagged \`$RELEASE_TAG\`."
-            echo "Merge \`$RELEASE_TAG\` into master before approving the package in [staged packages](https://www.npmjs.com/settings/borewit/staged-packages), or reject it there and delete the tag."
+            if ! remote_tag="$(git ls-remote origin "refs/tags/$RELEASE_TAG")"; then
+              echo "Could not check whether the release commit and tag \`$RELEASE_TAG\` were pushed."
+              echo "If the tag is in the repository, review and approve the package in $staged."
+              echo "Otherwise reject the package there if it is listed, then start a new workflow run on master."
+            elif [ "${remote_tag%%[[:space:]]*}" = "$(git rev-parse "refs/tags/$RELEASE_TAG")" ]; then
+              echo "The release commit and tag \`$RELEASE_TAG\` were pushed, although the push reported a failure."
+              echo "Review and approve the package in $staged."
+            else
+              echo "The release commit and tag \`$RELEASE_TAG\` were not pushed, but the package may have been staged."
+              echo "If it is listed in $staged, reject it there. Do not approve it: its release commit is not in the repository."
+              echo "Then start a new workflow run on master."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
