@@ -83,7 +83,12 @@ The range client must support concurrent `getResponse()` calls.
 ### Prefetching
 
 Wrap the tokenizer in the [`ReadAheadTokenizer`](https://github.com/Borewit/strtok3#readaheadtokenizer-class) of strtok3 10.9 or later to request parts of the file before they are read.
-This saves round trips, for example when a parser needs both the start and the end of a file:
+This saves round trips, for example when a parser needs both the start and the end of a file.
+
+Install strtok3 as a dependency of your project:
+```shell script
+npm install strtok3
+```
 
 ```js
 import { tokenizer } from '@tokenizer/range';
