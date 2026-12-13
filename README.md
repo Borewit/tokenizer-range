@@ -11,7 +11,7 @@ Adapter which provides a [strtok3 _tokenizer_](https://github.com/Borewit/strtok
 
 It is an **abstract** module which implements the range request mechanism, to be used by different implementations, like:
 * [@tokenizer/http](https://github.com/Borewit/tokenizer-http): An HTTP(S) client
-* [@tokenizer/s3](https://github.com/Borewit/tokenizer-s3): An Amazon S3 client
+* [@tokenizer/s3](https://github.com/Borewit/tokenizer-s3): An S3 client
 
 ## Compatibility
 This module can be used both in the browser and in [Node.js](https://nodejs.org) 18 or later.
@@ -36,7 +36,7 @@ yarn add @tokenizer/range
 
 ## Usage
 
-To read from a URL or from Amazon S3, use [@tokenizer/http](https://github.com/Borewit/tokenizer-http) or [@tokenizer/s3](https://github.com/Borewit/tokenizer-s3), which create the tokenizer for you.
+To read from a URL or from S3, use [@tokenizer/http](https://github.com/Borewit/tokenizer-http) or [@tokenizer/s3](https://github.com/Borewit/tokenizer-s3), which create the tokenizer for you.
 
 For another source, pass your own [`IRangeRequestClient`](#range-request-client).
 The client must report the size of the file; a file of unknown size is not supported.
