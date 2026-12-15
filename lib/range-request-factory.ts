@@ -1,8 +1,8 @@
-import initDebug from 'debug';
+import { createDebug } from 'obug';
 import { RangeRequestTokenizer, roundRange } from './range-request-tokenizer.js';
 import type { IContentRangeType, IHeadRequestInfo, IRangeRequestClient, IRangeRequestConfig } from './types.js';
 
-const debug = initDebug('range-request-reader');
+const debug = createDebug('range-request-reader');
 
 interface IInternalRangeRequestConfig extends IRangeRequestConfig {
   avoidHeadRequests: boolean;
