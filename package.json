@@ -62,7 +62,7 @@
     "deps:refresh": "yarn up -R '**' && yarn dedupe"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.11",
     "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "5.1.2",
     "del-cli": "^8.0.1",
