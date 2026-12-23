@@ -551,13 +551,14 @@ describe('range-request-client', () => {
       }
     });
 
-    it('Grows from the size actually requested when a read exceeds the request size', async () => {
+    it('Does not grow from the size of a read which exceeds the request size', async () => {
       const { tokenizer, requests } = await tokenizerWithRequests(8 * MiB);
       try {
         await tokenizer.peekBuffer(new Uint8Array(64 * 1024), { position: 0 });
         await tokenizer.peekBuffer(new Uint8Array(4), { position: 64 * 1024 });
+        await tokenizer.peekBuffer(new Uint8Array(4), { position: 64 * 1024 + 2048 });
 
-        expect(lengths(requests)).toEqual([64 * 1024, 128 * 1024]);
+        expect(lengths(requests)).toEqual([64 * 1024, 2048, 4096]);
       } finally {
         await tokenizer.close();
       }
