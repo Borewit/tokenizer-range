@@ -170,8 +170,6 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
         ? Math.min(2 * this.sequentialChunkSize, Math.max(maxSequentialChunkSize, this.options.minimumChunkSize))
         : this.options.minimumChunkSize;
     range = roundRange(range, chunkSize);
-    // A read larger than chunkSize sets the request size the next sequential request grows from
-    const requestSize = range[1] - range[0] + 1;
 
     // Upper range should not be greater than max file size
     range[1] = Math.min((this.fileInfo.size as number) - 1, range[1]);
@@ -180,7 +178,7 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
 
     const pending: IPendingRequest = {
       range,
-      done: this.fetchRange(range, requestedStart, requestedEnd, requestSize),
+      done: this.fetchRange(range, requestedStart, requestedEnd, chunkSize),
       aborted: false
     };
     this.pendingRequests.add(pending);
@@ -195,7 +193,7 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
     range: [number, number],
     requestedStart: number,
     requestedEnd: number,
-    requestSize: number
+    chunkSize: number
   ): Promise<void> {
     const response = await this.rangeRequestClient.getResponse('GET', range);
     const data = await response.arrayBuffer();
@@ -206,7 +204,9 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
     }
     this._fileData.addData(responseStart, data);
     this.sequentialPosition = responseStart + data.byteLength;
-    this.sequentialChunkSize = requestSize;
+    // Grow from the chunk size, not from the request size: a single large read, such as embedded cover art,
+    // should not inflate the request for the small reads which usually follow
+    this.sequentialChunkSize = chunkSize;
   }
 }
 
