@@ -1,6 +1,13 @@
 import { createDebug } from 'obug';
+import type { IChunk } from './chunked-file-data.js';
 import { RangeRequestTokenizer, roundRange } from './range-request-tokenizer.js';
-import type { IContentRangeType, IHeadRequestInfo, IRangeRequestClient, IRangeRequestConfig } from './types.js';
+import type {
+  IContentRangeType,
+  IHeadRequestInfo,
+  IRangeRequestClient,
+  IRangeRequestConfig,
+  IRangeRequestResponse
+} from './types.js';
 
 const debug = createDebug('range-request-reader');
 
@@ -16,6 +23,9 @@ export class RangeRequestFactory {
     initialChunkSize: 4 * 1024,
     minimumChunkSize: 1024
   };
+
+  /** Start of the file, received with the request which determined the file size */
+  private initialData?: IChunk;
 
   constructor(private rangeRequestClient: IRangeRequestClient) {}
 
@@ -57,6 +67,7 @@ export class RangeRequestFactory {
       return new RangeRequestTokenizer(this.rangeRequestClient, {
         fileInfo: headRequestInfo,
         minimumChunkSize: this.config.minimumChunkSize,
+        initialData: this.initialData,
         abortSignal: signal,
         maxBufferSize,
         onClose
@@ -114,17 +125,40 @@ export class RangeRequestFactory {
 
     // Settle the probe body before returning or rejecting on its metadata.
     // The client may be shared, so release only this response.
-    if (response.discardBody) {
-      await response.discardBody();
-    } else {
-      await response.arrayBuffer();
-    }
+    this.initialData = await settleProbeBody(response, range[1]);
 
     if (!response.contentRange) {
       throw new Error('Failed to resolve content range (file size)');
     }
     const { arrayBuffer, discardBody, ...fileInfo } = toFileInfo(response);
     return fileInfo as IHeadRequestInfo;
+  }
+}
+
+/**
+ * Read the body of the probe, to not request the start of the file again, or discard it when it is of no use
+ * @param response - Response to the probe
+ * @param lastRequested - Last byte position requested; a longer range is not read, as it may be the entire file
+ * @return Bytes received, or undefined if they cannot be used
+ */
+async function settleProbeBody(response: IRangeRequestResponse, lastRequested: number): Promise<IChunk | undefined> {
+  const { firstBytePosition: offset, lastBytePosition: last } = response.contentRange ?? {};
+  const usable = response.acceptPartialRequests && offset !== undefined && last !== undefined && last <= lastRequested;
+  if (!usable && response.discardBody) {
+    await response.discardBody();
+    return undefined;
+  }
+  if (!usable) {
+    await response.arrayBuffer();
+    return undefined;
+  }
+  // Bytes which could not be received, or do not match the Content-Range, are requested again when they are read
+  try {
+    const data = await response.arrayBuffer();
+    return data.byteLength === last - offset + 1 ? { offset, data } : undefined;
+  } catch (error) {
+    debug(`Failed to read the body of the initial request: ${error}`);
+    return undefined;
   }
 }
 

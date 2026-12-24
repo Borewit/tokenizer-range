@@ -6,7 +6,7 @@ import {
   type INormalizedReadChunkOptions,
   type IRandomAccessFileInfo
 } from 'strtok3';
-import { ChunkedFileData } from './chunked-file-data.js';
+import { ChunkedFileData, type IChunk } from './chunked-file-data.js';
 import type { IContentRangeType, IHeadRequestInfo, IRangeRequestClient, IRangeRequestConfig } from './types.js';
 
 const debug = createDebug('range-request-reader');
@@ -14,6 +14,8 @@ const debug = createDebug('range-request-reader');
 interface IRangeRequestTokenizerOptions extends Pick<IRangeRequestConfig, 'abortSignal' | 'maxBufferSize' | 'onClose'> {
   fileInfo: IHeadRequestInfo;
   minimumChunkSize: number;
+  /** Bytes already received while determining the file information */
+  initialData?: IChunk;
 }
 
 interface IPendingRequest {
@@ -60,6 +62,11 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
     this.fileInfo = options.fileInfo;
     this._fileData = new ChunkedFileData();
     this.sequentialChunkSize = options.minimumChunkSize;
+    if (options.initialData) {
+      const { offset, data } = options.initialData;
+      this._fileData.addData(offset, data);
+      this.sequentialPosition = offset + data.byteLength;
+    }
   }
 
   /**
