@@ -183,11 +183,23 @@ describe('overlapping peeks', () => {
     }
   });
 
-  it.each(['abort', 'close'] as const)('Rejects all peeks on %s() without new requests', async method => {
+  it('Rejects all peeks on abort() with AbortError without new requests', async () => {
     const { tokenizer, requests, peek } = await setup();
     const peeks = Promise.allSettled([peek(0, 64), peek(100, 64)]);
     await settle();
-    await tokenizer[method]();
+    await tokenizer.abort();
+    await settle();
+    expect(requests).toHaveLength(1);
+    const rejected = { status: 'rejected', reason: expect.any(AbortError) };
+    expect(await peeks).toEqual([rejected, rejected]);
+    await tokenizer.close();
+  });
+
+  it('Rejects all peeks on close() without new requests', async () => {
+    const { tokenizer, requests, peek } = await setup();
+    const peeks = Promise.allSettled([peek(0, 64), peek(100, 64)]);
+    await settle();
+    await tokenizer.close();
     await settle();
     expect(requests).toHaveLength(1);
     const reason = new Error('client aborted');
@@ -195,6 +207,41 @@ describe('overlapping peeks', () => {
       { status: 'rejected', reason },
       { status: 'rejected', reason }
     ]);
+  });
+
+  it.each(['abort()', 'the abort signal'])('Rejects tokens past the end and ignore() after %s', async method => {
+    const controller = new AbortController();
+    const { tokenizer, requests } = await setup({ abortSignal: controller.signal });
+    const uint32 = { len: 4, get: (data: Uint8Array, offset: number) => data[offset] };
+    const reason = new Error('cancelled by the caller');
+    if (method === 'abort()') {
+      await tokenizer.abort();
+    } else {
+      controller.abort(reason);
+    }
+    const expected = method === 'abort()' ? expect.any(AbortError) : reason;
+
+    // Not the end of the file, which a parser may take for the regular end
+    await expect(tokenizer.peekToken(uint32, size - 2)).rejects.toEqual(expected);
+    await expect(tokenizer.readToken(uint32, size - 2)).rejects.toEqual(expected);
+    await expect(tokenizer.ignore(10)).rejects.toEqual(expected);
+    expect(tokenizer.position).toBe(0);
+    expect(requests).toHaveLength(0);
+    await tokenizer.close();
+  });
+
+  it('Rejects reads after abort() with AbortError, also from the cache, without new requests', async () => {
+    const { tokenizer, requests, peek } = await setup();
+    const cached = peek(0, 64);
+    await settle();
+    requests[0].respond();
+    expect(await cached).toEqual(bytes(0, 64));
+
+    await tokenizer.abort();
+    await expect(peek(0, 64)).rejects.toBeInstanceOf(AbortError);
+    await expect(peek(size - 64, 64)).rejects.toBeInstanceOf(AbortError);
+    await expect(tokenizer.readBuffer(new Uint8Array(64))).rejects.toBeInstanceOf(AbortError);
+    expect(requests).toHaveLength(1);
     await tokenizer.close();
   });
 

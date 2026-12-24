@@ -125,7 +125,8 @@ Leave `maxWindowSize` of strtok3 10.11 unset: the range tokenizer already grows 
 
 Pass an `AbortSignal` as `abortSignal` to cancel the tokenizer.
 When the signal fires, the range client's `abort()` is called; what that cancels depends on the client.
-Reads started or failing after that reject with the abort reason.
+Reads started or failing after that, and calls of `ignore()`, reject with the abort reason.
+Calling `abort()` on the tokenizer has the same effect, with the `AbortError` of strtok3 as the reason.
 
 ```js
 const reader = await tokenizer(rangeRequestClient, {
