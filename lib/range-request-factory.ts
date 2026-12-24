@@ -1,6 +1,7 @@
 import { createDebug } from 'obug';
 import type { IChunk } from './chunked-file-data.js';
 import { RangeRequestTokenizer, roundRange } from './range-request-tokenizer.js';
+import { discardResponseBody, readResponseBody } from './response-body.js';
 import type {
   IContentRangeType,
   IHeadRequestInfo,
@@ -133,7 +134,7 @@ export class RangeRequestFactory {
     if (!response.contentRange) {
       throw new Error('Failed to resolve content range (file size)');
     }
-    const { arrayBuffer, discardBody, ...fileInfo } = toFileInfo(response);
+    const { arrayBuffer, body, discardBody, ...fileInfo } = toFileInfo(response);
     return { ...fileInfo, size: fileInfo.size ?? fileSizeOf(response.contentRange) } as IHeadRequestInfo;
   }
 }
@@ -147,18 +148,15 @@ export class RangeRequestFactory {
 async function settleProbeBody(response: IRangeRequestResponse, lastRequested: number): Promise<IChunk | undefined> {
   const { firstBytePosition: offset, lastBytePosition: last } = response.contentRange ?? {};
   const usable = response.acceptPartialRequests && offset !== undefined && last !== undefined && last <= lastRequested;
-  if (!usable && response.discardBody) {
-    await response.discardBody();
-    return undefined;
-  }
   if (!usable) {
-    await response.arrayBuffer();
+    await discardResponseBody(response);
     return undefined;
   }
   // Bytes which could not be received, or do not match the Content-Range, are requested again when they are read
   try {
-    const data = await response.arrayBuffer();
-    return data.byteLength === last - offset + 1 ? { offset, data } : undefined;
+    const length = last - offset + 1;
+    const data = await readResponseBody(response, length);
+    return data.byteLength === length ? { offset, data } : undefined;
   } catch (error) {
     debug(`Failed to read the body of the initial request: ${error}`);
     return undefined;

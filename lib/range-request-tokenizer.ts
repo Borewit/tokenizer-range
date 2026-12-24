@@ -8,6 +8,7 @@ import {
   type IRandomAccessFileInfo
 } from 'strtok3';
 import { ChunkedFileData, type IChunk } from './chunked-file-data.js';
+import { readResponseBody } from './response-body.js';
 import type { IContentRangeType, IHeadRequestInfo, IRangeRequestClient, IRangeRequestConfig } from './types.js';
 
 const debug = createDebug('range-request-reader');
@@ -240,8 +241,12 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
     chunkSize: number
   ): Promise<void> {
     const response = await this.rangeRequestClient.getResponse('GET', range);
-    const data = await response.arrayBuffer();
-    const responseStart = resolveResponseOffset(response.contentRange, this.fileInfo.size as number, data);
+    const fileSize = this.fileInfo.size as number;
+    // The limit is not taken from the Content-Range, which is up to the server.
+    // Without a Content-Range, only a body with the whole file is accepted
+    const maxLength = response.contentRange?.firstBytePosition === undefined ? fileSize : range[1] - range[0] + 1;
+    const data = await readResponseBody(response, maxLength);
+    const responseStart = resolveResponseOffset(response.contentRange, fileSize, data);
     // Validate before caching, so an incomplete response neither relies on nor pollutes cached bytes
     if (responseStart > requestedStart || responseStart + data.byteLength - 1 < requestedEnd) {
       throw new Error(`Range response did not provide bytes ${requestedStart}-${requestedEnd}`);
