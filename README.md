@@ -169,6 +169,19 @@ export interface IRangeRequestClient {
 
 For further details of the interface see: [lib/types.ts](lib/types.ts)
 
+Provide the response body as a stream with the optional `body()` of `IRangeRequestResponse`, if the client can.
+A server which sends more bytes than requested is then stopped, instead of loading everything it sends into memory:
+
+```js
+return {
+  // size, contentRange, ...
+  arrayBuffer: async () => new Uint8Array(await response.arrayBuffer()),
+  body: response.body ? () => response.body : undefined
+};
+```
+
+Without `body()`, `arrayBuffer()` is called, and limiting the size is up to the client.
+
 Example implementations of the `IRangeRequestClient` interface:
 * [@tokenizer/s3](https://github.com/Borewit/tokenizer-s3/blob/master/lib/s3-request.ts)
 * [@tokenizer/http](https://github.com/Borewit/tokenizer-http/blob/master/lib/http-client.ts)
