@@ -119,6 +119,7 @@ async function readHeadAndTail(rangeRequestClient) {
 
 Set `windowSize` to the `minimumChunkSize` of the range tokenizer, 1024 by default.
 With the larger default of `ReadAheadTokenizer`, each read elsewhere in the file downloads 16 KiB.
+Leave `maxWindowSize` of strtok3 10.11 unset: the range tokenizer already grows its requests while reading sequentially.
 
 ### Cancellation and timeouts
 
