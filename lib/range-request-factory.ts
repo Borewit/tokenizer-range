@@ -127,9 +127,7 @@ export class RangeRequestFactory {
       throw new Error('Failed to resolve content range (file size)');
     }
     const { arrayBuffer, discardBody, ...fileInfo } = toFileInfo(response);
-    // Without a size from the client, use the file size of the Content-Range, unless it is unknown (*)
-    const size = (fileInfo.size as number | undefined) ?? response.contentRange.instanceLength;
-    return { ...fileInfo, size } as IHeadRequestInfo;
+    return { ...fileInfo, size: fileInfo.size ?? fileSizeOf(response.contentRange) } as IHeadRequestInfo;
   }
 }
 
@@ -138,7 +136,9 @@ export class RangeRequestFactory {
  * @param info - Head request info or response, possibly exposing fields through prototype getters
  * @return Own fields, plus the file info fields read through property access
  */
-function toFileInfo<T extends IHeadRequestInfo & { contentRange?: IContentRangeType }>(info: T): T {
+function toFileInfo<T extends Omit<IHeadRequestInfo, 'size'> & { size?: number; contentRange?: IContentRangeType }>(
+  info: T
+): T {
   return {
     ...info,
     size: info.size,
@@ -148,6 +148,22 @@ function toFileInfo<T extends IHeadRequestInfo & { contentRange?: IContentRangeT
     acceptPartialRequests: info.acceptPartialRequests,
     contentRange: info.contentRange
   };
+}
+
+/**
+ * Get the file size of a Content-Range, for a client which does not report the size itself
+ * @param contentRange - Content-Range of the response which determines the file size
+ * @return File size, or undefined if unknown (*)
+ * @throws Error if the file size does not cover the range of the response
+ */
+function fileSizeOf(contentRange: IContentRangeType): number | undefined {
+  const { firstBytePosition, lastBytePosition, instanceLength } = contentRange;
+  if (instanceLength !== undefined && lastBytePosition !== undefined && instanceLength <= lastBytePosition) {
+    throw new Error(
+      `File size ${instanceLength} of Content-Range ${firstBytePosition}-${lastBytePosition} does not cover the range`
+    );
+  }
+  return instanceLength;
 }
 
 /**

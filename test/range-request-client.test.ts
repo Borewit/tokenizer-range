@@ -184,7 +184,7 @@ describe('range-request-client', () => {
           acceptPartialRequests: true,
           contentRange: rangeRequestTokenizer.parseContentRange('bytes 0-4/*'),
           arrayBuffer: async () => new Uint8Array(5)
-        }) as unknown as IRangeRequestResponse
+        }) as IRangeRequestResponse
     );
     await expect(
       rangeRequestTokenizer.tokenizer({ getResponse, abort: vi.fn() }, { initialChunkSize: 4, minimumChunkSize: 4 })
@@ -193,12 +193,11 @@ describe('range-request-client', () => {
   });
 
   it('Takes the size from the Content-Range of the GET probe when the client reports none', async () => {
-    const getResponse = async () =>
-      ({
-        acceptPartialRequests: true,
-        contentRange: rangeRequestTokenizer.parseContentRange('bytes 0-4/8'),
-        arrayBuffer: async () => new Uint8Array(5)
-      }) as unknown as IRangeRequestResponse;
+    const getResponse = async (): Promise<IRangeRequestResponse> => ({
+      acceptPartialRequests: true,
+      contentRange: rangeRequestTokenizer.parseContentRange('bytes 0-4/8'),
+      arrayBuffer: async () => new Uint8Array(5)
+    });
     const tokenizer = await rangeRequestTokenizer.tokenizer(
       { getResponse, abort: vi.fn() },
       { initialChunkSize: 4, minimumChunkSize: 4 }
@@ -208,6 +207,17 @@ describe('range-request-client', () => {
     } finally {
       await tokenizer.close();
     }
+  });
+
+  it('Rejects a Content-Range of the GET probe whose file size does not cover its range', async () => {
+    const getResponse = async (): Promise<IRangeRequestResponse> => ({
+      acceptPartialRequests: true,
+      contentRange: rangeRequestTokenizer.parseContentRange('bytes 0-4/3'),
+      arrayBuffer: async () => new Uint8Array(5)
+    });
+    await expect(
+      rangeRequestTokenizer.tokenizer({ getResponse, abort: vi.fn() }, { initialChunkSize: 4, minimumChunkSize: 4 })
+    ).rejects.toThrow('File size 3 of Content-Range 0-4 does not cover the range');
   });
 
   it('Uses the GET probe metadata when the client has no HEAD request', async () => {
