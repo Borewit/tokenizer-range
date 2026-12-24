@@ -43,7 +43,10 @@ export interface IHeadRequestInfo extends IRandomAccessFileInfo {
   acceptPartialRequests: boolean;
 }
 
-export interface IRangeRequestResponse extends IHeadRequestInfo {
+export interface IRangeRequestResponse extends Omit<IHeadRequestInfo, 'size'> {
+  /** File size; may be left out when `contentRange` provides the file size. */
+  size?: number;
+
   /** Byte range of the body; without it, a ranged read accepts only a body with the whole file. */
   contentRange?: IContentRangeType;
 
