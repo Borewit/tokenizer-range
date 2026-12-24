@@ -264,12 +264,18 @@ describe('range-request-client', () => {
     expect(abort).not.toHaveBeenCalled();
   });
 
-  it('Waits for an explicit GET probe to be discarded before resolving', async () => {
-    const contentRange = rangeRequestTokenizer.parseContentRange('bytes 0-4/8');
+  it('Discards a GET probe with more bytes than requested, and waits for it before resolving', async () => {
+    const contentRange = rangeRequestTokenizer.parseContentRange('bytes 0-7999/8000');
     const arrayBuffer = vi.fn();
     const discard = deferred();
     const discardBody = vi.fn(() => discard.promise);
-    const getResponse = async () => ({ size: 8, acceptPartialRequests: true, contentRange, arrayBuffer, discardBody });
+    const getResponse = async () => ({
+      size: 8000,
+      acceptPartialRequests: true,
+      contentRange,
+      arrayBuffer,
+      discardBody
+    });
     const init = trackSettled(
       rangeRequestTokenizer.tokenizer({ getResponse, abort: vi.fn() }, { avoidHeadRequests: true })
     );
@@ -280,7 +286,7 @@ describe('range-request-client', () => {
     discard.resolve();
     const tokenizer = await init.promise;
     try {
-      expect(tokenizer.fileInfo.size).toBe(8);
+      expect(tokenizer.fileInfo.size).toBe(8000);
       expect(arrayBuffer).not.toHaveBeenCalled();
     } finally {
       await tokenizer.close();
@@ -294,6 +300,142 @@ describe('range-request-client', () => {
       'Failed to resolve content range'
     );
     expect(arrayBuffer).toHaveBeenCalledTimes(1);
+  });
+
+  describe('data of the GET probe', () => {
+    const fileData = Uint8Array.from({ length: 10_000 }, (_, i) => i % 251);
+
+    function createClient(size = fileData.length, truncateProbe = false) {
+      const requests: RangeTuple[] = [];
+      const discardBody = vi.fn(async () => undefined);
+      const client: IRangeRequestClient = {
+        getResponse: async (_method, range) => {
+          const [start, end] = range as RangeTuple;
+          requests.push([start, end]);
+          const last = Math.min(end, size - 1);
+          const length = last - start + 1 - (truncateProbe && requests.length === 1 ? 1 : 0);
+          return {
+            size,
+            acceptPartialRequests: true,
+            contentRange: rangeRequestTokenizer.parseContentRange(`bytes ${start}-${last}/${size}`),
+            arrayBuffer: async () => fileData.slice(start, start + length),
+            discardBody
+          };
+        },
+        abort: vi.fn()
+      };
+      return { client, requests, discardBody };
+    }
+
+    it.each([
+      ['avoiding HEAD requests', {}, { avoidHeadRequests: true }],
+      ['the client has no HEAD request', {}, {}],
+      ['HEAD omits the size', { getHeadInfo: async () => ({ size: 0, acceptPartialRequests: true }) }, {}]
+    ])('Reads the start of the file without another request, when %s', async (_, head, config) => {
+      const { client, requests, discardBody } = createClient();
+      const tokenizer = await rangeRequestTokenizer.tokenizer({ ...client, ...head }, config);
+      try {
+        const buffer = new Uint8Array(4096);
+        await tokenizer.readBuffer(buffer);
+        expect(buffer).toEqual(fileData.slice(0, 4096));
+        expect(requests).toEqual([[0, 4095]]);
+        expect(discardBody).not.toHaveBeenCalled();
+        expect(tokenizer.fileInfo).not.toHaveProperty('arrayBuffer');
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Reads a file smaller than the probe with one request', async () => {
+      const { client, requests } = createClient(100);
+      const tokenizer = await rangeRequestTokenizer.tokenizer(client);
+      try {
+        const buffer = new Uint8Array(100);
+        await tokenizer.readBuffer(buffer);
+        expect(buffer).toEqual(fileData.slice(0, 100));
+        expect(requests).toEqual([[0, 4095]]);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Requests only the bytes after the probe, as a sequential read', async () => {
+      const { client, requests } = createClient();
+      const tokenizer = await rangeRequestTokenizer.tokenizer(client);
+      try {
+        const buffer = new Uint8Array(4100);
+        await tokenizer.readBuffer(buffer);
+        expect(buffer).toEqual(fileData.slice(0, 4100));
+        expect(requests).toEqual([
+          [0, 4095],
+          [4096, 6143]
+        ]);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Requests the bytes again when the body does not match its Content-Range', async () => {
+      const { client, requests } = createClient(fileData.length, true);
+      const tokenizer = await rangeRequestTokenizer.tokenizer(client);
+      try {
+        const buffer = new Uint8Array(16);
+        await tokenizer.readBuffer(buffer);
+        expect(buffer).toEqual(fileData.slice(0, 16));
+        expect(requests).toEqual([
+          [0, 4095],
+          [0, 1023]
+        ]);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    /** Let the body of the first response fail */
+    function failProbeBody(client: IRangeRequestClient, fail: () => Promise<Uint8Array>): IRangeRequestClient {
+      let first = true;
+      return {
+        ...client,
+        getResponse: async (method, range) => {
+          const response = await client.getResponse(method, range);
+          if (!first) {
+            return response;
+          }
+          first = false;
+          return { ...response, arrayBuffer: fail };
+        }
+      };
+    }
+
+    it('Requests the bytes again when the body cannot be received', async () => {
+      const { client, requests } = createClient();
+      const tokenizer = await rangeRequestTokenizer.tokenizer(
+        failProbeBody(client, () => Promise.reject(new Error('terminated')))
+      );
+      try {
+        const buffer = new Uint8Array(16);
+        await tokenizer.readBuffer(buffer);
+        expect(buffer).toEqual(fileData.slice(0, 16));
+        expect(requests).toEqual([
+          [0, 4095],
+          [0, 1023]
+        ]);
+      } finally {
+        await tokenizer.close();
+      }
+    });
+
+    it('Rejects with the abort reason when aborted while receiving the body', async () => {
+      const { client, requests } = createClient();
+      const controller = new AbortController();
+      const reason = new Error('cancelled by the caller');
+      const aborted = failProbeBody(client, async () => {
+        controller.abort(reason);
+        throw new Error('terminated');
+      });
+      await expect(rangeRequestTokenizer.tokenizer(aborted, { abortSignal: controller.signal })).rejects.toBe(reason);
+      expect(requests).toEqual([[0, 4095]]);
+    });
   });
 
   describe('range response integrity', () => {

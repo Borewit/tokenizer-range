@@ -10,7 +10,10 @@ export interface IRangeRequestConfig extends Pick<ITokenizerOptions, 'maxBufferS
    */
   timeoutInSec?: number;
   avoidHeadRequests?: boolean;
-  /** Number of bytes requested to determine the file size without a HEAD request, at least `minimumChunkSize`; default 4096. */
+  /**
+   * Number of bytes requested to determine the file size without a HEAD request, at least `minimumChunkSize`; default 4096.
+   * These bytes are kept, so reading them needs no other request.
+   */
   initialChunkSize?: number;
   minimumChunkSize?: number;
 }

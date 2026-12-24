@@ -66,7 +66,7 @@ Pass options as second argument: `tokenizer(rangeRequestClient, options)`.
 | Option              | Type                  | Default    | Description |
 | ------------------- | --------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `avoidHeadRequests` | `boolean`             | `false`    | Determine the file size with a range request instead of a HEAD request. |
-| `initialChunkSize`  | `number`              | `4096`     | Number of bytes requested to determine the file size without a HEAD request, at least `minimumChunkSize`. |
+| `initialChunkSize`  | `number`              | `4096`     | Number of bytes requested to determine the file size without a HEAD request, at least `minimumChunkSize`. These bytes are kept, so reading them needs no other request. |
 | `minimumChunkSize`  | `number`              | `1024`     | Minimum number of bytes to request at once. The request size grows up to 1 MiB while reading sequentially. |
 | `abortSignal`       | `AbortSignal`         |            | Cancels the tokenizer, see [cancellation and timeouts](#cancellation-and-timeouts). |
 | `maxBufferSize`     | `number`              | `Infinity` | Maximum length of a token read with `readToken()` or `peekToken()`. Does not limit buffers you provide, nor the fetched ranges. |
