@@ -39,7 +39,7 @@ yarn add @tokenizer/range
 To read from a URL or from S3, use [@tokenizer/http](https://github.com/Borewit/tokenizer-http) or [@tokenizer/s3](https://github.com/Borewit/tokenizer-s3), which create the tokenizer for you.
 
 For another source, pass your own [`IRangeRequestClient`](#range-request-client).
-The client must report the size of the file; a file of unknown size is not supported.
+The client must report the size of the file, or a Content-Range with the file size; creating a tokenizer for a file of unknown size rejects.
 
 ```js
 import { tokenizer } from '@tokenizer/range';

@@ -155,7 +155,7 @@ describe('range-request-client', () => {
     }
   });
 
-  it('Does not keep the HEAD size 0 when the GET probe reports no total size', async () => {
+  it('Rejects instead of keeping the HEAD size 0 when the GET probe reports no total size', async () => {
     const contentRange = rangeRequestTokenizer.parseContentRange('bytes 0-4/*');
     // An adapter derives the size from the total length, which `*` leaves unknown
     const getResponse = async () =>
@@ -165,17 +165,46 @@ describe('range-request-client', () => {
         contentRange,
         arrayBuffer: async () => new Uint8Array(5)
       }) as IRangeRequestResponse;
+    await expect(
+      rangeRequestTokenizer.tokenizer(
+        {
+          getHeadInfo: async () => ({ size: 0, mimeType: 'audio/mpeg', acceptPartialRequests: true }),
+          getResponse,
+          abort: vi.fn()
+        },
+        { initialChunkSize: 4, minimumChunkSize: 4 }
+      )
+    ).rejects.toThrow('File size is unknown');
+  });
+
+  it('Rejects a client which reports no size, without a HEAD request', async () => {
+    const getResponse = vi.fn(
+      async () =>
+        ({
+          acceptPartialRequests: true,
+          contentRange: rangeRequestTokenizer.parseContentRange('bytes 0-4/*'),
+          arrayBuffer: async () => new Uint8Array(5)
+        }) as unknown as IRangeRequestResponse
+    );
+    await expect(
+      rangeRequestTokenizer.tokenizer({ getResponse, abort: vi.fn() }, { initialChunkSize: 4, minimumChunkSize: 4 })
+    ).rejects.toThrow('File size is unknown');
+    expect(getResponse).toHaveBeenCalledTimes(1);
+  });
+
+  it('Takes the size from the Content-Range of the GET probe when the client reports none', async () => {
+    const getResponse = async () =>
+      ({
+        acceptPartialRequests: true,
+        contentRange: rangeRequestTokenizer.parseContentRange('bytes 0-4/8'),
+        arrayBuffer: async () => new Uint8Array(5)
+      }) as unknown as IRangeRequestResponse;
     const tokenizer = await rangeRequestTokenizer.tokenizer(
-      {
-        getHeadInfo: async () => ({ size: 0, mimeType: 'audio/mpeg', acceptPartialRequests: true }),
-        getResponse,
-        abort: vi.fn()
-      },
+      { getResponse, abort: vi.fn() },
       { initialChunkSize: 4, minimumChunkSize: 4 }
     );
     try {
-      expect(tokenizer.fileInfo.size).toBeUndefined();
-      expect(tokenizer.fileInfo.mimeType).toBe('audio/mpeg');
+      expect(tokenizer.fileInfo.size).toBe(8);
     } finally {
       await tokenizer.close();
     }
