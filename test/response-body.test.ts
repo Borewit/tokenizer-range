@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parseContentRange, tokenizer } from '../lib/index.js';
+import { readResponseBody } from '../lib/response-body.js';
 import type { IRangeRequestClient, IRangeRequestResponse } from '../lib/types.js';
 
 const fileData = Uint8Array.from({ length: 10_000 }, (_, i) => i % 251);
@@ -104,6 +105,33 @@ describe('response body provided as a stream', () => {
     } finally {
       await reader.close();
     }
+  });
+
+  it.each([
+    ['is pending', () => new Promise<void>(() => undefined)],
+    ['fails', () => Promise.reject(new Error('cancel failed'))]
+  ])('does not hold up the tokenizer when cancelling it %s', async (_, cancelBody) => {
+    const { client, cancel } = createClient(() => ({ announced: [0, 9999] }));
+    cancel.mockImplementation(cancelBody);
+    const reader = await tokenizer(client);
+    expect(reader.fileInfo.size).toBe(fileData.length);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    await reader.close();
+  });
+
+  it('may have empty chunks', async () => {
+    const parts = [new Uint8Array(0), fileData.slice(0, 5), new Uint8Array(0), fileData.slice(5, 8)];
+    const body = () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const part of parts) {
+            controller.enqueue(part);
+          }
+          controller.close();
+        }
+      });
+    const response = { acceptPartialRequests: true, arrayBuffer: vi.fn(), body };
+    expect(await readResponseBody(response, 8)).toEqual(fileData.slice(0, 8));
   });
 
   it.each([
