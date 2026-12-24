@@ -54,6 +54,9 @@ export class RangeRequestFactory {
       if (!headRequestInfo.acceptPartialRequests) {
         throw new Error('Server does not accept partial requests');
       }
+      if (!isFileSize(headRequestInfo.size)) {
+        throw new Error('File size is unknown: the range-request client did not report it');
+      }
       return new RangeRequestTokenizer(this.rangeRequestClient, {
         fileInfo: headRequestInfo,
         minimumChunkSize: this.config.minimumChunkSize,
@@ -124,7 +127,9 @@ export class RangeRequestFactory {
       throw new Error('Failed to resolve content range (file size)');
     }
     const { arrayBuffer, discardBody, ...fileInfo } = toFileInfo(response);
-    return fileInfo as IHeadRequestInfo;
+    // Without a size from the client, use the file size of the Content-Range, unless it is unknown (*)
+    const size = (fileInfo.size as number | undefined) ?? response.contentRange.instanceLength;
+    return { ...fileInfo, size } as IHeadRequestInfo;
   }
 }
 
@@ -155,6 +160,10 @@ function validateChunkSize(value: number, name: string): void {
   if (!isPositiveSafeInteger(value)) {
     throw new RangeError(`${name} must be a positive safe integer`);
   }
+}
+
+function isFileSize(value: number | undefined): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
 function isPositiveSafeInteger(value: number): boolean {
