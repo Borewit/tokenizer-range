@@ -1,4 +1,7 @@
+import { createDebug } from 'obug';
 import type { IRangeRequestResponse } from './types.js';
+
+const debug = createDebug('range-request-reader');
 
 /**
  * Read the response body. A body provided as a stream is limited in size; `arrayBuffer()` cannot be limited.
@@ -24,7 +27,10 @@ export async function readResponseBody(response: IRangeRequestResponse, maxLengt
       if (length > maxLength) {
         throw new Error(`Range response body exceeds the maximum of ${maxLength} bytes`);
       }
-      chunks.push(value);
+      // Empty chunks do not count for the limit
+      if (value.byteLength > 0) {
+        chunks.push(value);
+      }
     }
   } catch (error) {
     // Release the response, without waiting for it or hiding the error
@@ -49,7 +55,8 @@ export async function discardResponseBody(response: IRangeRequestResponse): Prom
   if (response.discardBody) {
     await response.discardBody();
   } else if (response.body) {
-    await (await response.body()).cancel();
+    // Not awaited: cancelling one branch of a `tee()` waits for the other branch
+    (await response.body()).cancel().catch(error => debug(`Failed to cancel the response body: ${error}`));
   } else {
     await response.arrayBuffer();
   }
