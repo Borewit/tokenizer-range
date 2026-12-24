@@ -3,6 +3,7 @@ import {
   AbortError,
   AbstractRandomAccessTokenizer,
   EndOfStreamError,
+  type IGetToken,
   type INormalizedReadChunkOptions,
   type IRandomAccessFileInfo
 } from 'strtok3';
@@ -45,6 +46,9 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
   private sequentialPosition = -1;
   private sequentialChunkSize: number;
   private readonly pendingRequests = new Set<IPendingRequest>();
+  // Set by abort(), not by the abort which is part of close()
+  private aborted = false;
+  private closing = false;
 
   public readonly fileInfo: IRandomAccessFileInfo;
 
@@ -77,8 +81,8 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
    * @throws EndOfStreamError if the range exceeds the file and `mayBeLess` is not set
    */
   protected async readAt(target: Uint8Array, options: INormalizedReadChunkOptions): Promise<number> {
-    // After abort, reject with the abort reason, also for cached ranges
-    this.options.abortSignal?.throwIfAborted();
+    // After abort, reject also for cached ranges
+    this.assertNotAborted();
     const { position, length: requested, mayBeLess } = options;
     const size = this.fileInfo.size;
 
@@ -98,20 +102,53 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
     try {
       await this.loadRange([position, lastPos]);
     } catch (error) {
-      // A client aborted by the signal may reject with its own error: report the abort reason instead
-      this.options.abortSignal?.throwIfAborted();
+      // An aborted client may reject with its own error: report the abort instead
+      this.assertNotAborted();
       throw error;
     }
     // loadRange guarantees the requested bytes are cached
     return this._fileData.readToBuffer(target, 0, position, length);
   }
 
+  // The token methods compare with the file size before reading: after abort, do not report the end of the file instead
+  public async readToken<Value>(token: IGetToken<Value>, position?: number): Promise<Value> {
+    this.assertNotAborted();
+    return super.readToken(token, position);
+  }
+
+  public async peekToken<Value>(token: IGetToken<Value>, position?: number | null): Promise<Value> {
+    this.assertNotAborted();
+    return super.peekToken(token, position);
+  }
+
+  // Moves the position without reading
+  public async ignore(length: number): Promise<number> {
+    this.assertNotAborted();
+    return super.ignore(length);
+  }
+
   public async abort(): Promise<void> {
+    this.aborted ||= !this.closing;
     for (const pending of this.pendingRequests) {
       pending.aborted = true;
     }
     await super.abort();
     this.rangeRequestClient.abort();
+  }
+
+  protected async closeOnce(): Promise<void> {
+    this.closing = true;
+    await super.closeOnce();
+  }
+
+  /**
+   * @throws The reason of the abort signal, or AbortError after `abort()`
+   */
+  private assertNotAborted(): void {
+    this.options.abortSignal?.throwIfAborted();
+    if (this.aborted) {
+      throw new AbortError();
+    }
   }
 
   private async loadRange(range: [number, number]): Promise<void> {
@@ -141,7 +178,7 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
         // The read which sent the request reports its failure, this read sends its own request unless aborted
         failure = error;
       }
-      this.options.abortSignal?.throwIfAborted();
+      this.assertNotAborted();
       if (pending.aborted) {
         // The request may have succeeded nonetheless
         throw failure ?? new AbortError();
