@@ -7,6 +7,7 @@ import {
   type INormalizedReadChunkOptions,
   type IRandomAccessFileInfo
 } from 'strtok3';
+import { throwIfAborted } from './abort-signal.js';
 import { ChunkedFileData, type IChunk } from './chunked-file-data.js';
 import type { IContentRangeType, IHeadRequestInfo, IRangeRequestClient, IRangeRequestConfig } from './types.js';
 
@@ -145,7 +146,7 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
    * @throws The reason of the abort signal, or AbortError after `abort()`
    */
   private assertNotAborted(): void {
-    this.options.abortSignal?.throwIfAborted();
+    throwIfAborted(this.options.abortSignal);
     if (this.aborted) {
       throw new AbortError();
     }

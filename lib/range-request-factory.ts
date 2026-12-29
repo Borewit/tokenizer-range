@@ -1,4 +1,5 @@
 import { createDebug } from 'obug';
+import { throwIfAborted } from './abort-signal.js';
 import type { IChunk } from './chunked-file-data.js';
 import { RangeRequestTokenizer, roundRange } from './range-request-tokenizer.js';
 import type {
@@ -47,7 +48,7 @@ export class RangeRequestFactory {
       }
       this.config = merged;
     }
-    signal?.throwIfAborted();
+    throwIfAborted(signal);
     // Cancel pending metadata requests; the tokenizer takes over once constructed
     const abortInitialization = () => this.rangeRequestClient.abort();
     signal?.addEventListener('abort', abortInitialization, { once: true });
@@ -57,10 +58,10 @@ export class RangeRequestFactory {
         headRequestInfo = await this.getHeadRequestInfo(signal);
       } catch (error) {
         // A client aborted by the signal may reject with its own error: report the abort reason instead
-        signal?.throwIfAborted();
+        throwIfAborted(signal);
         throw error;
       }
-      signal?.throwIfAborted();
+      throwIfAborted(signal);
       if (!headRequestInfo.acceptPartialRequests) {
         throw new Error('Server does not accept partial requests');
       }
@@ -106,7 +107,7 @@ export class RangeRequestFactory {
     // Content-Length not provided by the server, fallback to
     // GET requests.
     debug('Content-Length not provided by the server, fallback to GET requests');
-    signal?.throwIfAborted();
+    throwIfAborted(signal);
     const probeInfo = await this.fetchFileInfoWithGetRequest();
     if (!headInfo) {
       return probeInfo;

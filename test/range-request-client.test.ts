@@ -4,13 +4,14 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseFromTokenizer } from 'music-metadata';
 import {
+  AbortError,
   BufferSizeError,
   createTokenizerView,
   EndOfStreamError,
   isRandomAccessTokenizer,
   TokenizerBoundaryError
 } from 'strtok3';
-import { assert, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as rangeRequestTokenizer from '../lib/index.js';
 import type { IRangeRequestClient, IRangeRequestConfig, IRangeRequestResponse } from '../lib/types.js';
@@ -1120,6 +1121,80 @@ describe('range-request-client', () => {
       } finally {
         await tokenizer.close();
       }
+    });
+
+    // Chrome 99, Firefox 96 and Safari 15.3 lack AbortSignal.throwIfAborted()
+    describe('without AbortSignal.throwIfAborted()', () => {
+      const descriptor = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'throwIfAborted') as PropertyDescriptor;
+
+      beforeEach(() => {
+        Reflect.deleteProperty(AbortSignal.prototype, 'throwIfAborted');
+        expect(new AbortController().signal).not.toHaveProperty('throwIfAborted');
+      });
+
+      afterEach(() => {
+        Object.defineProperty(AbortSignal.prototype, 'throwIfAborted', descriptor);
+      });
+
+      it('Reads with a signal which is not aborted', async () => {
+        const { client } = createClient();
+        const tokenizer = await rangeRequestTokenizer.tokenizer(client, { abortSignal: new AbortController().signal });
+        try {
+          const buffer = new Uint8Array(3);
+          await tokenizer.readBuffer(buffer);
+          expect(new TextDecoder().decode(buffer)).toBe('ID3');
+        } finally {
+          await tokenizer.close();
+        }
+      });
+
+      it('Rejects a pre-aborted signal with its reason', async () => {
+        const { client, getHeadInfo } = createClient();
+        const controller = new AbortController();
+        const reason = new Error('cancelled');
+        controller.abort(reason);
+        await expect(rangeRequestTokenizer.tokenizer(client, { abortSignal: controller.signal })).rejects.toBe(reason);
+        expect(getHeadInfo).not.toHaveBeenCalled();
+      });
+
+      it('Rejects reads after the signal aborted with its reason', async () => {
+        const { client } = createClient();
+        const controller = new AbortController();
+        const tokenizer = await rangeRequestTokenizer.tokenizer(client, { abortSignal: controller.signal });
+        try {
+          const reason = new Error('cancelled');
+          controller.abort(reason);
+          await expect(tokenizer.readBuffer(new Uint8Array(4))).rejects.toBe(reason);
+        } finally {
+          await tokenizer.close();
+        }
+      });
+
+      it('Rejects with a null reason unchanged', async () => {
+        const { client } = createClient();
+        const controller = new AbortController();
+        const tokenizer = await rangeRequestTokenizer.tokenizer(client, { abortSignal: controller.signal });
+        try {
+          controller.abort(null);
+          await expect(tokenizer.readBuffer(new Uint8Array(4))).rejects.toBeNull();
+        } finally {
+          await tokenizer.close();
+        }
+      });
+
+      it('Rejects with AbortError when the signal provides no reason', async () => {
+        const { client } = createClient();
+        const controller = new AbortController();
+        const tokenizer = await rangeRequestTokenizer.tokenizer(client, { abortSignal: controller.signal });
+        const reason = vi.spyOn(AbortSignal.prototype, 'reason', 'get').mockReturnValue(undefined);
+        try {
+          controller.abort();
+          await expect(tokenizer.readBuffer(new Uint8Array(4))).rejects.toBeInstanceOf(AbortError);
+        } finally {
+          reason.mockRestore();
+          await tokenizer.close();
+        }
+      });
     });
   });
 
