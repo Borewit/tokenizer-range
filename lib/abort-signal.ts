@@ -8,6 +8,7 @@ import { AbortError } from 'strtok3';
  */
 export function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) {
-    throw signal.reason ?? new AbortError();
+    // Any reason given to abort(), null included, is thrown as is
+    throw signal.reason === undefined ? new AbortError() : signal.reason;
   }
 }

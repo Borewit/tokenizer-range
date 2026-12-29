@@ -1170,6 +1170,18 @@ describe('range-request-client', () => {
         }
       });
 
+      it('Rejects with a null reason unchanged', async () => {
+        const { client } = createClient();
+        const controller = new AbortController();
+        const tokenizer = await rangeRequestTokenizer.tokenizer(client, { abortSignal: controller.signal });
+        try {
+          controller.abort(null);
+          await expect(tokenizer.readBuffer(new Uint8Array(4))).rejects.toBeNull();
+        } finally {
+          await tokenizer.close();
+        }
+      });
+
       it('Rejects with AbortError when the signal provides no reason', async () => {
         const { client } = createClient();
         const controller = new AbortController();
