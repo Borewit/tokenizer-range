@@ -279,7 +279,7 @@ function maxBodyLength(contentRange: IContentRangeType | undefined, fileSize: nu
     return fileSize;
   }
   const last = contentRange?.lastBytePosition ?? fileSize - 1;
-  if (first > last || last >= fileSize) {
+  if (first < 0 || first > last || last >= fileSize) {
     throw new Error(`Range response Content-Range ${first}-${last} lies outside the file of ${fileSize} bytes`);
   }
   return last - first + 1;
