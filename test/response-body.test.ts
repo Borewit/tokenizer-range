@@ -134,11 +134,8 @@ describe('response body provided as a stream', () => {
     expect(await readResponseBody(response, 8)).toEqual(fileData.slice(0, 8));
   });
 
-  it.each([
-    ['sends more than announced', { endless: true }],
-    ['announces more than requested', { announced: [5000, 9999] as [number, number] }]
-  ])('is cancelled when a server %s, and rejects the read', async (_, served) => {
-    const { client, cancel, sent } = createClient(request => (request === 0 ? {} : served));
+  it('is cancelled when a server sends more than announced, and rejects the read', async () => {
+    const { client, cancel, sent } = createClient(request => ({ endless: request > 0 }));
     const reader = await tokenizer(client);
     try {
       const before = sent();
@@ -147,6 +144,40 @@ describe('response body provided as a stream', () => {
       );
       expect(cancel).toHaveBeenCalledTimes(1);
       expect(sent() - before).toBeLessThan(1024 + 3 * chunkSize);
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it('may contain a larger range than requested, within the file', async () => {
+    const { client, requests, cancel } = createClient(request => (request === 0 ? {} : { announced: [4000, 9999] }));
+    const reader = await tokenizer(client);
+    try {
+      const buffer = new Uint8Array(16);
+      await reader.readBuffer(buffer, { position: 5000 });
+      expect(buffer).toEqual(fileData.slice(5000, 5016));
+      await reader.readBuffer(buffer, { position: 9000 });
+      expect(buffer).toEqual(fileData.slice(9000, 9016));
+      expect(requests).toEqual([
+        [0, 4095],
+        [5000, 6023]
+      ]);
+      expect(cancel).not.toHaveBeenCalled();
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it('is cancelled unread when the Content-Range lies outside the file, and rejects the read', async () => {
+    const { client, cancel, sent } = createClient(request => (request === 0 ? {} : { announced: [5000, 10_000] }));
+    const reader = await tokenizer(client);
+    try {
+      const before = sent();
+      await expect(reader.readBuffer(new Uint8Array(16), { position: 5000 })).rejects.toThrow(
+        'Range response Content-Range 5000-10000 lies outside the file of 10000 bytes'
+      );
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(sent() - before).toBeLessThanOrEqual(chunkSize);
     } finally {
       await reader.close();
     }
@@ -176,6 +207,74 @@ describe('response body provided as a stream', () => {
     const reader = await tokenizer(client);
     try {
       await expect(reader.readBuffer(new Uint8Array(16), { position: 5000 })).rejects.toBe(error);
+    } finally {
+      await reader.close();
+    }
+  });
+});
+
+describe('response body from arrayBuffer()', () => {
+  /** Client without body(), of which each range response is built by `respond` */
+  function createClient(respond: (range: [number, number]) => { data: Uint8Array; contentRange?: string }) {
+    const discardBody = vi.fn(async () => undefined);
+    let probed = false;
+    const getResponse = async (_method: string, range?: [number, number]): Promise<IRangeRequestResponse> => {
+      const [start, end] = range as [number, number];
+      // The request which determines the file size is answered as requested
+      const { data, contentRange } = probed
+        ? respond([start, end])
+        : { data: fileData.slice(start, end + 1), contentRange: `bytes ${start}-${end}/${fileData.length}` };
+      probed = true;
+      return {
+        size: fileData.length,
+        acceptPartialRequests: true,
+        contentRange: contentRange ? parseContentRange(contentRange) : undefined,
+        arrayBuffer: async () => data,
+        discardBody
+      };
+    };
+    const client: IRangeRequestClient = { getResponse, abort: vi.fn() };
+    return { client, discardBody };
+  }
+
+  it('rejects a body with more bytes than its Content-Range announces', async () => {
+    const { client } = createClient(([start, end]) => ({
+      data: fileData.slice(start, end + 2),
+      contentRange: `bytes ${start}-${end}/${fileData.length}`
+    }));
+    const reader = await tokenizer(client);
+    try {
+      await expect(reader.readBuffer(new Uint8Array(16), { position: 5000 })).rejects.toThrow(
+        'Range response body exceeds the maximum of 1024 bytes'
+      );
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it('rejects a body without Content-Range with more bytes than the file', async () => {
+    const { client } = createClient(() => ({ data: new Uint8Array(fileData.length + 1) }));
+    const reader = await tokenizer(client);
+    try {
+      await expect(reader.readBuffer(new Uint8Array(16), { position: 5000 })).rejects.toThrow(
+        'Range response body exceeds the maximum of 10000 bytes'
+      );
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it('discards the body when the Content-Range lies outside the file, and rejects the read', async () => {
+    const { client, discardBody } = createClient(() => ({
+      data: fileData.slice(9000),
+      contentRange: `bytes 9000-10000/${fileData.length}`
+    }));
+    const reader = await tokenizer(client);
+    try {
+      await expect(reader.readBuffer(new Uint8Array(16), { position: 9000 })).rejects.toThrow(
+        'Range response Content-Range 9000-10000 lies outside the file of 10000 bytes'
+      );
+      expect(discardBody).toHaveBeenCalledTimes(1);
     } finally {
       await reader.close();
     }

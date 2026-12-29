@@ -55,8 +55,8 @@ export interface IRangeRequestResponse extends Omit<IHeadRequestInfo, 'size'> {
 
   /**
    * Optionally provide the response body as a stream, which is then read instead of calling `arrayBuffer()`.
-   * It protects against a server sending too much: the stream is cancelled once it has more bytes than requested,
-   * or more than the file size if there is no `contentRange`.
+   * It protects against a server sending too much: the stream is cancelled once it has more bytes than `contentRange`
+   * announces, or than the file if there is no `contentRange`.
    */
   body?: () => ReadableStream<Uint8Array> | Promise<ReadableStream<Uint8Array>>;
 
