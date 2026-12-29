@@ -9,7 +9,7 @@ import {
 } from 'strtok3';
 import { throwIfAborted } from './abort-signal.js';
 import { ChunkedFileData, type IChunk } from './chunked-file-data.js';
-import { readResponseBody } from './response-body.js';
+import { discardResponseBody, readResponseBody } from './response-body.js';
 import type { IContentRangeType, IHeadRequestInfo, IRangeRequestClient, IRangeRequestConfig } from './types.js';
 
 const debug = createDebug('range-request-reader');
@@ -243,9 +243,13 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
   ): Promise<void> {
     const response = await this.rangeRequestClient.getResponse('GET', range);
     const fileSize = this.fileInfo.size as number;
-    // The limit is not taken from the Content-Range, which is up to the server.
-    // Without a Content-Range, only a body with the whole file is accepted
-    const maxLength = response.contentRange?.firstBytePosition === undefined ? fileSize : range[1] - range[0] + 1;
+    let maxLength: number;
+    try {
+      maxLength = maxBodyLength(response.contentRange, fileSize);
+    } catch (error) {
+      await discardResponseBody(response);
+      throw error;
+    }
     const data = await readResponseBody(response, maxLength);
     const responseStart = resolveResponseOffset(response.contentRange, fileSize, data);
     // Validate before caching, so an incomplete response neither relies on nor pollutes cached bytes
@@ -258,6 +262,27 @@ export class RangeRequestTokenizer extends AbstractRandomAccessTokenizer {
     // should not inflate the request for the small reads which usually follow
     this.sequentialChunkSize = chunkSize;
   }
+}
+
+/**
+ * Get the maximum length of a range response body: the length its Content-Range announces, which may exceed the
+ * range requested, or the whole file without a Content-Range. Either way, never more than the file.
+ * @param contentRange - Parsed Content-Range of the response, if provided
+ * @param fileSize - File size
+ * @return Maximum number of bytes to accept
+ * @throws Error if the Content-Range does not lie within the file
+ */
+function maxBodyLength(contentRange: IContentRangeType | undefined, fileSize: number): number {
+  const first = contentRange?.firstBytePosition;
+  if (first === undefined) {
+    // Without a Content-Range, only a body with the whole file is accepted (a server ignoring Range)
+    return fileSize;
+  }
+  const last = contentRange?.lastBytePosition ?? fileSize - 1;
+  if (first > last || last >= fileSize) {
+    throw new Error(`Range response Content-Range ${first}-${last} lies outside the file of ${fileSize} bytes`);
+  }
+  return last - first + 1;
 }
 
 /**

@@ -170,7 +170,7 @@ export interface IRangeRequestClient {
 For further details of the interface see: [lib/types.ts](lib/types.ts)
 
 Provide the response body as a stream with the optional `body()` of `IRangeRequestResponse`, if the client can.
-A server which sends more bytes than requested is then stopped, instead of loading everything it sends into memory:
+A server which sends more bytes than its Content-Range announces, or than the file without a Content-Range, is then stopped, instead of loading everything it sends into memory:
 
 ```js
 return {
@@ -180,7 +180,8 @@ return {
 };
 ```
 
-Without `body()`, `arrayBuffer()` is called, and limiting the size is up to the client.
+Without `body()`, `arrayBuffer()` is called, and such a body is rejected only once received: limiting what is received is up to the client.
+A range larger than requested is accepted either way, if it lies within the file.
 
 Example implementations of the `IRangeRequestClient` interface:
 * [@tokenizer/s3](https://github.com/Borewit/tokenizer-s3/blob/master/lib/s3-request.ts)

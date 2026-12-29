@@ -4,15 +4,20 @@ import type { IRangeRequestResponse } from './types.js';
 const debug = createDebug('range-request-reader');
 
 /**
- * Read the response body. A body provided as a stream is limited in size; `arrayBuffer()` cannot be limited.
+ * Read the response body, of at most `maxLength` bytes.
+ * A stream is cancelled once it exceeds the maximum; a body from `arrayBuffer()` can only be checked once received.
  * @param response - Range response
  * @param maxLength - Maximum number of bytes to accept
  * @return Response body
- * @throws Error if the stream has more bytes, after releasing the response
+ * @throws Error if the body has more bytes, after releasing the response
  */
 export async function readResponseBody(response: IRangeRequestResponse, maxLength: number): Promise<Uint8Array> {
   if (!response.body) {
-    return response.arrayBuffer();
+    const data = await response.arrayBuffer();
+    if (data.byteLength > maxLength) {
+      throw exceedsError(maxLength);
+    }
+    return data;
   }
   const reader = (await response.body()).getReader();
   const chunks: Uint8Array[] = [];
@@ -25,7 +30,7 @@ export async function readResponseBody(response: IRangeRequestResponse, maxLengt
       }
       length += value.byteLength;
       if (length > maxLength) {
-        throw new Error(`Range response body exceeds the maximum of ${maxLength} bytes`);
+        throw exceedsError(maxLength);
       }
       // Empty chunks do not count for the limit
       if (value.byteLength > 0) {
@@ -60,4 +65,8 @@ export async function discardResponseBody(response: IRangeRequestResponse): Prom
   } else {
     await response.arrayBuffer();
   }
+}
+
+function exceedsError(maxLength: number): Error {
+  return new Error(`Range response body exceeds the maximum of ${maxLength} bytes`);
 }
