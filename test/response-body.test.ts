@@ -264,6 +264,29 @@ describe('response body from arrayBuffer()', () => {
     }
   });
 
+  it('rejects a Content-Range with a negative start, set by the client', async () => {
+    const getResponse = async (_method: string, range?: [number, number]): Promise<IRangeRequestResponse> => {
+      const [start, end] = range as [number, number];
+      const negative = start > 0;
+      return {
+        size: fileData.length,
+        acceptPartialRequests: true,
+        contentRange: negative
+          ? { firstBytePosition: -8, lastBytePosition: end, instanceLength: fileData.length }
+          : parseContentRange(`bytes ${start}-${end}/${fileData.length}`),
+        arrayBuffer: async () => fileData.slice(negative ? 0 : start, end + 1)
+      };
+    };
+    const reader = await tokenizer({ getResponse, abort: vi.fn() });
+    try {
+      await expect(reader.readBuffer(new Uint8Array(16), { position: 5000 })).rejects.toThrow(
+        'Range response Content-Range -8-6023 lies outside the file of 10000 bytes'
+      );
+    } finally {
+      await reader.close();
+    }
+  });
+
   it('discards the body when the Content-Range lies outside the file, and rejects the read', async () => {
     const { client, discardBody } = createClient(() => ({
       data: fileData.slice(9000),
